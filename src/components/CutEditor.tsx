@@ -588,6 +588,102 @@ export function CutEditor({
           </div>
         </div>
       </div>
+
+      {/* ENTREGADOR — Entrega dos 3 Shorts 9:16 */}
+      {db.cuts.length > 0 && (
+        <div className="border border-white/10 rounded-xl bg-[#111620] p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-semibold text-white">
+                ENTREGADOR — Prévia e Download dos Cortes 9:16 ({db.cuts.length})
+              </h3>
+              <p className="text-xs text-slate-400">
+                Visualize os Shorts gerados lado a lado, acompanhe o estado e baixe cada MP4
+                1080x1920 individualmente.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {db.cuts.slice(0, 6).map((cut) => {
+              const isSelected = cut.id === activeCut.id;
+              return (
+                <div
+                  key={cut.id}
+                  className={`rounded-xl border p-3.5 space-y-3 flex flex-col ${
+                    isSelected
+                      ? 'border-cyan-500/45 bg-[#151D2B]'
+                      : 'border-white/10 bg-[#0B0F17]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-xs font-semibold text-white line-clamp-2">{cut.title}</p>
+                    <span
+                      className={`text-[11px] font-mono shrink-0 ${
+                        cut.status === 'approved'
+                          ? 'text-emerald-400'
+                          : cut.status === 'rejected'
+                            ? 'text-rose-400'
+                            : 'text-amber-400'
+                      }`}
+                    >
+                      {cutStatusLabel(cut.status)}
+                    </span>
+                  </div>
+
+                  <div className="mx-auto w-full max-w-[200px] aspect-[9/16] rounded-lg overflow-hidden border border-white/10 bg-black flex items-center justify-center">
+                    {cut.outputUrl ? (
+                      <video
+                        key={`grid-${cut.id}-${cut.renderedAt}`}
+                        src={`${cut.outputUrl}?t=${encodeURIComponent(cut.renderedAt ?? '')}`}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <p className="text-[11px] text-slate-500 px-3 text-center">
+                        Aguardando renderização FFmpeg
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="text-[11px] font-mono text-slate-400 tabular-nums flex justify-between border-t border-white/[0.06] pt-2">
+                    <span>
+                      {cut.width}x{cut.height} · {formatTimecode(cut.durationSec)}
+                    </span>
+                    <span>{formatBytes(cut.outputSizeBytes)}</span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onSelectCut(cut.id)}
+                      className="h-9 rounded-lg border border-white/15 bg-white/5 text-xs text-slate-200 hover:bg-white/10 cursor-pointer"
+                    >
+                      {isSelected ? 'Editando' : 'Editar corte'}
+                    </button>
+
+                    {cut.outputUrl ? (
+                      <a
+                        href={`${cut.outputUrl}?download=1`}
+                        className="h-9 rounded-lg bg-cyan-500 text-slate-950 font-semibold text-xs hover:bg-cyan-400 inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Baixar MP4</span>
+                      </a>
+                    ) : (
+                      <span className="h-9 rounded-lg border border-white/10 text-[11px] text-slate-500 inline-flex items-center justify-center">
+                        Sem MP4
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

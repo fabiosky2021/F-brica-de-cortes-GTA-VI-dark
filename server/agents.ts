@@ -9,6 +9,8 @@ import type {
   DeduplicationReport,
   DetectedEvent,
   HermesSuggestedAction,
+  PipelineStageState,
+  RadarResult,
   StudioSettings,
   VideoAnalysis,
 } from '../src/types.ts';
@@ -26,6 +28,8 @@ import {
   generateText,
   transcribeAudioFile,
 } from './gemini.ts';
+import { isYouTubeConfigured, searchGta6YouTubeVideos } from './radar.ts';
+import { executeAutonomousRadarCycle } from './contactAgent.ts';
 import { OUTPUTS_DIR, storage, THUMBS_DIR, TMP_DIR, UPLOADS_DIR } from './storage.ts';
 
 function normalizeTokens(text: string): Set<string> {
@@ -624,24 +628,39 @@ export async function renderAndReviewCut(params: {
     dedupReport.passed
   );
 
-  // EXPORTADOR validation
+  // EXPORTADOR & ENTREGADOR verification
   const expStart = Date.now();
   storage.setAgentStatus('EXPORTADOR', 'active');
+  storage.setAgentStatus('ENTREGADOR', 'active');
   const finalStatus: CutRecord['status'] = dedupReport.passed ? 'review' : 'rejected';
+
+  const mp4Exists = fs.existsSync(outMp4Abs) && fs.statSync(outMp4Abs).size > 4096;
+  const srtExists = fs.existsSync(outSrtAbs);
+  if (!mp4Exists) {
+    throw new Error(`Falha na verificação do arquivo MP4 de entrega para "${cut.title}".`);
+  }
 
   storage.recordAgentRun(
     'EXPORTADOR',
     taskId,
-    `Arquivo verificado (${(renderedMeta.outputSizeBytes / 1024).toFixed(0)} KB). Status: ${finalStatus}.`,
+    `Arquivo verificado (${(renderedMeta.outputSizeBytes / 1024).toFixed(0)} KB, SRT: ${srtExists ? 'sim' : 'não'}). Status: ${finalStatus}.`,
+    Date.now() - expStart,
+    true
+  );
+
+  storage.recordAgentRun(
+    'ENTREGADOR',
+    taskId,
+    `Short "${cut.title}" pronto para prévia e download MP4 (${renderedMeta.width}x${renderedMeta.height}).`,
     Date.now() - expStart,
     true
   );
 
   storage.addAgentLog({
     fromAgent: 'REVISOR',
-    toAgent: 'EXPORTADOR',
+    toAgent: 'ENTREGADOR',
     taskId,
-    action: dedupReport.passed ? 'LIBERAR_PARA_REVISAO_HUMANA' : 'BLOQUEAR_DUPLICADO',
+    action: dedupReport.passed ? 'LIBERAR_PARA_ENTREGA' : 'BLOQUEAR_DUPLICADO',
     payloadSummary: `${cut.title} · ${renderedMeta.width}x${renderedMeta.height} · ${dedupReport.reason}`,
     status: dedupReport.passed ? 'ok' : 'warning',
     latencyMs: Date.now() - editorStart,
@@ -660,7 +679,7 @@ export async function renderAndReviewCut(params: {
     deduplicationReport: dedupReport,
     status: finalStatus,
     reviewNotes: dedupReport.passed
-      ? 'Pronto para visualização e aprovação humana.'
+      ? 'Pronto para visualização, aprovação e download MP4.'
       : dedupReport.reason,
     renderedAt: new Date().toISOString(),
   });
@@ -798,7 +817,334 @@ export async function runThreeCutPipeline(
 }
 
 /**
- * Multimodal Chat Hermes (Creative Studio Panel)
+ * RADAR: Automatic YouTube Data API v3 search orchestrated by HERMES
+ */
+export async function runRadarDiscovery(
+  query?: string,
+  options?: { forwardToHermesChat?: boolean }
+): Promise<{
+  results: RadarResult[];
+  skippedDuplicates: number;
+  liveCount: number;
+  queryUsed: string;
+}> {
+  const startMs = Date.now();
+  const taskId = `radar-${Date.now()}`;
+  storage.setAgentStatus('HERMES', 'active');
+  storage.setAgentStatus('RADAR', 'active');
+
+  storage.addAgentLog({
+    fromAgent: 'HERMES',
+    toAgent: 'RADAR',
+    taskId,
+    action: 'PESQUISAR_YOUTUBE_GTA6',
+    payloadSummary: `Buscar lives e gameplays via YouTube Data API v3 (consulta: "${query?.trim() || 'GTA 6 gameplay live'}")`,
+    status: 'ok',
+    latencyMs: 0,
+  });
+
+  try {
+    const existingIds = new Set(storage.getState().radarResults.map((r) => r.id));
+    const searchOut = await searchGta6YouTubeVideos({
+      query,
+      maxResults: 8,
+      existingIds,
+    });
+
+    storage.saveRadarResults(searchOut.results);
+    storage.recordAgentRun(
+      'RADAR',
+      taskId,
+      `Encontrou ${searchOut.results.length} vídeos únicos (${searchOut.liveCount} ao vivo) para "${searchOut.queryUsed}" (${searchOut.skippedDuplicates} duplicados ignorados).`,
+      Date.now() - startMs,
+      true
+    );
+    storage.recordAgentRun(
+      'HERMES',
+      taskId,
+      `Recebeu ${searchOut.results.length} resultados do RADAR (${searchOut.liveCount} transmissões ao vivo) para "${searchOut.queryUsed}".`,
+      Date.now() - startMs,
+      true,
+      {
+        queryUsed: searchOut.queryUsed,
+        total: searchOut.results.length,
+        liveCount: searchOut.liveCount,
+      }
+    );
+    storage.addAgentLog({
+      fromAgent: 'RADAR',
+      toAgent: 'HERMES',
+      taskId,
+      action: 'RETORNAR_RESULTADOS_RADAR',
+      payloadSummary: `${searchOut.results.length} resultados reais (${searchOut.liveCount} ao vivo) encaminhados ao HERMES (sem bypass de DRM).`,
+      status: 'ok',
+      latencyMs: Date.now() - startMs,
+    });
+
+    if (options?.forwardToHermesChat !== false) {
+      storage.addHermesMessage({
+        role: 'hermes',
+        text: `RADAR concluiu a pesquisa real na YouTube Data API v3 para "${searchOut.queryUsed}": ${searchOut.results.length} resultados retornados (${searchOut.liveCount} transmissão(ões) ao vivo identificada(s), ${searchOut.skippedDuplicates} duplicado(s) filtrado(s)). Os metadados estão anexados abaixo. Envie um arquivo autorizado em Upload para iniciar ANALISAR → CORTAR → ENTREGAR.`,
+        inputModality: 'text',
+        radarResults: searchOut.results,
+        suggestedActions: [
+          {
+            id: `sact-radar-upload-${Date.now()}`,
+            label: 'Enviar vídeo autorizado',
+            actionType: 'navigate',
+            targetView: 'upload',
+          },
+          {
+            id: `sact-radar-orch-${Date.now()}`,
+            label: 'Executar Orquestração Total',
+            actionType: 'orchestrate_all',
+          },
+        ],
+      });
+    }
+
+    storage.setAgentStatus('HERMES', 'idle');
+    return searchOut;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    storage.recordAgentRun('RADAR', taskId, `Falha/bloqueio no RADAR: ${msg}`, Date.now() - startMs, false);
+    storage.addAgentLog({
+      fromAgent: 'RADAR',
+      toAgent: 'HERMES',
+      taskId,
+      action: 'BLOQUEIO_RADAR',
+      payloadSummary: msg,
+      status: 'warning',
+      latencyMs: Date.now() - startMs,
+    });
+    storage.setAgentStatus('HERMES', 'idle');
+    throw err;
+  }
+}
+
+/**
+ * HERMES Single-Command Central Orchestrator:
+ * PROCURAR (RADAR) -> ACESSO À MÍDIA -> ANALISAR (ANALISTA/TRANSCRITOR/SELETOR)
+ * -> CORTAR (LEGENDADOR/EDITOR/REVISOR) -> ENTREGAR (ENTREGADOR)
+ */
+export async function orchestrateFactoryFlow(params: {
+  command?: string;
+  videoId?: string;
+  radarQuery?: string;
+  enableNarration?: boolean;
+  skipRadar?: boolean;
+}): Promise<{
+  stages: PipelineStageState[];
+  radarResults: RadarResult[];
+  videoId: string | null;
+  analysis: VideoAnalysis | null;
+  cuts: CutRecord[];
+  summaryText: string;
+}> {
+  const nowIso = () => new Date().toISOString();
+  const taskId = `orch-${Date.now()}`;
+  const stages: PipelineStageState[] = [
+    { stage: 'PROCURAR', agent: 'RADAR', status: 'pending', message: 'Aguardando pesquisa...', updatedAt: nowIso() },
+    { stage: 'ANALISAR', agent: 'ANALISTA', status: 'pending', message: 'Aguardando mídia autorizada...', updatedAt: nowIso() },
+    { stage: 'CORTAR', agent: 'EDITOR', status: 'pending', message: 'Aguardando análise...', updatedAt: nowIso() },
+    { stage: 'ENTREGAR', agent: 'ENTREGADOR', status: 'pending', message: 'Aguardando cortes...', updatedAt: nowIso() },
+  ];
+  const updateStage = (
+    stage: PipelineStageState['stage'],
+    status: PipelineStageState['status'],
+    message: string
+  ) => {
+    const item = stages.find((s) => s.stage === stage);
+    if (item) {
+      item.status = status;
+      item.message = message;
+      item.updatedAt = nowIso();
+    }
+  };
+
+  storage.setAgentStatus('HERMES', 'active');
+  let radarResults: RadarResult[] = storage.getState().radarResults.slice(0, 6);
+
+  try {
+    // 1. PROCURAR (RADAR)
+    if (!params.skipRadar) {
+      updateStage('PROCURAR', 'running', 'Pesquisando lives e gameplays de GTA 6 no YouTube...');
+      if (!isYouTubeConfigured()) {
+        updateStage(
+          'PROCURAR',
+          'blocked',
+          'YOUTUBE_API_KEY não configurada no servidor. Configure em Settings > Secrets para busca automática no YouTube; o envio manual autorizado continua ativo.'
+        );
+        storage.addAgentLog({
+          fromAgent: 'HERMES',
+          toAgent: 'RADAR',
+          taskId,
+          action: 'VERIFICAR_YOUTUBE_API',
+          payloadSummary: 'YOUTUBE_API_KEY ausente — etapa RADAR bloqueada; verificando mídia autorizada local.',
+          status: 'warning',
+          latencyMs: 0,
+        });
+      } else {
+        try {
+          const found = await runRadarDiscovery(params.radarQuery || 'GTA 6 gameplay live', {
+            forwardToHermesChat: false,
+          });
+          radarResults = found.results;
+          updateStage(
+            'PROCURAR',
+            'completed',
+            `${found.results.length} vídeos encontrados (${found.liveCount} ao vivo) para "${found.queryUsed}".`
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          updateStage('PROCURAR', 'error', msg);
+        }
+      }
+    } else {
+      updateStage('PROCURAR', 'completed', 'Pesquisa ignorada a pedido do operador.');
+    }
+
+    // 2. ACESSO À MÍDIA AUTORIZADA
+    const targetVideo =
+      (params.videoId ? storage.getVideo(params.videoId) : undefined) ??
+      storage.getState().videos[0];
+    const targetPath = targetVideo ? path.join(UPLOADS_DIR, targetVideo.filename) : null;
+
+    if (!targetVideo || !targetPath || !fs.existsSync(targetPath)) {
+      const blockReason =
+        'Nenhuma fonte de mídia autorizada enviada no servidor. A pesquisa no YouTube retorna apenas links e metadados (não contornamos DRM ou restrições). Envie um arquivo de vídeo autorizado no painel Upload para executar ANALISAR → CORTAR → ENTREGAR.';
+      updateStage('ANALISAR', 'blocked', blockReason);
+      updateStage('CORTAR', 'blocked', 'Aguardando vídeo autorizado para processamento FFmpeg.');
+      updateStage('ENTREGAR', 'blocked', 'Sem MP4s gerados ainda.');
+
+      storage.addAgentLog({
+        fromAgent: 'HERMES',
+        toAgent: 'OPERADOR_HUMANO',
+        taskId,
+        action: 'SOLICITAR_MIDIA_AUTORIZADA',
+        payloadSummary: blockReason,
+        status: 'warning',
+        latencyMs: 0,
+      });
+      storage.setAgentStatus('HERMES', 'idle');
+      return {
+        stages,
+        radarResults,
+        videoId: null,
+        analysis: null,
+        cuts: [],
+        summaryText: blockReason,
+      };
+    }
+
+    // 3. ANALISAR + 4. CORTAR (with verified retry on transient error)
+    updateStage('ANALISAR', 'running', `Analisando áudio e frames reais de ${targetVideo.originalName}...`);
+    storage.addAgentLog({
+      fromAgent: 'HERMES',
+      toAgent: 'ANALISTA',
+      taskId,
+      action: 'INICIAR_ANALISE_ORQUESTRADA',
+      payloadSummary: `Processando mídia autorizada: ${targetVideo.originalName} (${targetVideo.durationSec.toFixed(1)}s)`,
+      status: 'ok',
+      latencyMs: 0,
+    });
+
+    let pipelineResult: { analysis: VideoAnalysis; cuts: CutRecord[] } | null = null;
+    let lastPipeErr: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        pipelineResult = await runThreeCutPipeline(targetVideo.id, {
+          enableNarration: Boolean(params.enableNarration),
+        });
+        break;
+      } catch (err) {
+        lastPipeErr = err;
+        const raw = (err instanceof Error ? err.message : String(err)).toLowerCase();
+        const retryable =
+          raw.includes('alta demanda') ||
+          raw.includes('timeout') ||
+          raw.includes('temporária') ||
+          raw.includes('limite');
+        if (!retryable || attempt === 1) {
+          throw err;
+        }
+        storage.addAgentLog({
+          fromAgent: 'HERMES',
+          toAgent: 'ANALISTA',
+          taskId,
+          action: 'TENTAR_NOVAMENTE_FLUXO',
+          payloadSummary: `Falha temporária detectada; executando nova tentativa automática (${attempt + 2}/2).`,
+          status: 'warning',
+          latencyMs: 0,
+        });
+      }
+    }
+
+    if (!pipelineResult) {
+      throw lastPipeErr instanceof Error ? lastPipeErr : new Error('Falha no pipeline.');
+    }
+
+    updateStage(
+      'ANALISAR',
+      'completed',
+      `${pipelineResult.analysis.events.length} acontecimentos reais detectados (${pipelineResult.analysis.modelUsed}).`
+    );
+
+    const verifiedCuts = pipelineResult.cuts.filter((c) => {
+      if (!c.outputUrl) return false;
+      const abs = path.join(OUTPUTS_DIR, path.basename(c.outputUrl));
+      return fs.existsSync(abs) && fs.statSync(abs).size > 4096 && c.width === 1080 && c.height === 1920;
+    });
+
+    if (verifiedCuts.length === 0) {
+      updateStage('CORTAR', 'error', 'Nenhum arquivo MP4 9:16 válido foi verificado após o FFmpeg.');
+      updateStage('ENTREGAR', 'error', 'Entrega bloqueada pela verificação de integridade.');
+      throw new Error('Verificação de entrega falhou: nenhum MP4 9:16 válido encontrado.');
+    }
+
+    updateStage(
+      'CORTAR',
+      'completed',
+      `${verifiedCuts.length} Shorts 9:16 (1080x1920) com áudio original e legendas PT-BR gerados e auditados.`
+    );
+
+    storage.addAgentLog({
+      fromAgent: 'ENTREGADOR',
+      toAgent: 'HERMES',
+      taskId,
+      action: 'CONFIRMAR_ENTREGA_SHORTS',
+      payloadSummary: `${verifiedCuts.length} MP4s verificados disponíveis para prévia e download individual.`,
+      status: 'ok',
+      latencyMs: 0,
+    });
+    updateStage(
+      'ENTREGAR',
+      'completed',
+      `${verifiedCuts.length} Shorts liberados com prévia e botão de download MP4 individual.`
+    );
+
+    storage.setAgentStatus('HERMES', 'idle');
+    return {
+      stages,
+      radarResults,
+      videoId: targetVideo.id,
+      analysis: pipelineResult.analysis,
+      cuts: verifiedCuts,
+      summaryText: `Fluxo orquestrado concluído para "${targetVideo.originalName}": ${verifiedCuts.length} Shorts 9:16 (1080x1920) com áudio original e legendas em português brasileiro prontos para prévia e download abaixo.`,
+    };
+  } catch (err) {
+    const msg = formatGeminiError(err);
+    const activeStage = stages.find((s) => s.status === 'running');
+    if (activeStage) {
+      updateStage(activeStage.stage, 'error', msg);
+    }
+    storage.setAgentStatus('HERMES', 'idle');
+    throw err;
+  }
+}
+
+/**
+ * Multimodal Chat Hermes (Central Orchestrator & Creative Studio Panel)
  */
 export async function handleHermesChat(params: {
   text: string;
@@ -829,185 +1175,309 @@ export async function handleHermesChat(params: {
       );
     }
 
-  const combinedUserText = [params.text.trim(), spokenTranscript]
-    .filter(Boolean)
-    .join('\n')
-    .trim();
+    const combinedUserText = [params.text.trim(), spokenTranscript]
+      .filter(Boolean)
+      .join('\n')
+      .trim();
 
-  const modality: 'text' | 'voice' | 'image' | 'multimodal' =
-    params.imageFile && (params.audioFile || params.text)
-      ? 'multimodal'
-      : params.imageFile
-        ? 'image'
-        : params.audioFile
-          ? 'voice'
-          : 'text';
+    const modality: 'text' | 'voice' | 'image' | 'multimodal' =
+      params.imageFile && (params.audioFile || params.text)
+        ? 'multimodal'
+        : params.imageFile
+          ? 'image'
+          : params.audioFile
+            ? 'voice'
+            : 'text';
 
-  const userMsg = storage.addHermesMessage({
-    role: 'user',
-    text: combinedUserText || 'Analisar mídia enviada.',
-    inputModality: modality,
-    imageUrl: params.imageFile?.publicUrl,
-    audioTranscript: spokenTranscript || undefined,
-  });
+    const userMsg = storage.addHermesMessage({
+      role: 'user',
+      text: combinedUserText || 'Analisar mídia enviada.',
+      inputModality: modality,
+      imageUrl: params.imageFile?.publicUrl,
+      audioTranscript: spokenTranscript || undefined,
+    });
 
-  const db = storage.getState();
-  const contextDigest = {
-    videosCount: db.videos.length,
-    latestVideo: db.videos[0]
-      ? {
-          id: db.videos[0].id,
-          name: db.videos[0].originalName,
-          durationSec: db.videos[0].durationSec,
-          status: db.videos[0].status,
-        }
-      : null,
-    cutsTotal: db.cuts.length,
-    cutsApproved: db.cuts.filter((c) => c.status === 'approved').length,
-    cutsReview: db.cuts.filter((c) => c.status === 'review').length,
-    cutsRejected: db.cuts.filter((c) => c.status === 'rejected').length,
-    agentsCount: db.agents.length,
-    agentNames: db.agents.map((a) => `${a.name} (${a.version})`),
-  };
-
-  let imagePart: { mimeType: string; dataBase64: string } | null = null;
-  if (params.imageFile && fs.existsSync(params.imageFile.path)) {
-    imagePart = {
-      mimeType: params.imageFile.mimeType,
-      dataBase64: fs.readFileSync(params.imageFile.path).toString('base64'),
+    const db = storage.getState();
+    const contextDigest = {
+      youtubeConfigured: isYouTubeConfigured(),
+      radarResultsCount: db.radarResults.length,
+      videosCount: db.videos.length,
+      latestVideo: db.videos[0]
+        ? {
+            id: db.videos[0].id,
+            name: db.videos[0].originalName,
+            durationSec: db.videos[0].durationSec,
+            status: db.videos[0].status,
+          }
+        : null,
+      cutsTotal: db.cuts.length,
+      cutsApproved: db.cuts.filter((c) => c.status === 'approved').length,
+      cutsReview: db.cuts.filter((c) => c.status === 'review').length,
+      cutsRejected: db.cuts.filter((c) => c.status === 'rejected').length,
+      agentsCount: db.agents.length,
+      agentNames: db.agents.map((a) => `${a.name} (${a.version})`),
     };
-  }
 
-  const hermesAgent = storage.getAgent('HERMES');
-  const structured = await generateStructuredJson<{
-    reply: string;
-    visualAnalysis?: string;
-    suggestedActions: Array<{
-      label: string;
-      actionType:
-        | 'navigate'
-        | 'run_pipeline'
-        | 'create_agent'
-        | 'check_duplicates'
-        | 'propose_upgrade'
-        | 'send_prompt';
-      targetView?:
-        | 'dashboard'
-        | 'hermes'
-        | 'agents'
-        | 'upload'
-        | 'analysis'
-        | 'editor'
-        | 'history'
-        | 'settings';
-      videoId?: string;
-      agentId?: string;
-      prompt?: string;
-    }>;
-  }>({
-    systemInstruction: `${hermesAgent?.systemInstruction ?? ''}
-Você atua também como um PAINEL PROFISSIONAL DE ESTÚDIO CRIATIVO MULTIMODAL.
-Quando houver imagem anexada, faça análise visual avançada (composição, foco 9:16, iluminação, elementos de cena, gancho para Reels/Shorts/TikTok) no campo visualAnalysis e sugira ações práticas.
+    let imagePart: { mimeType: string; dataBase64: string } | null = null;
+    if (params.imageFile && fs.existsSync(params.imageFile.path)) {
+      imagePart = {
+        mimeType: params.imageFile.mimeType,
+        dataBase64: fs.readFileSync(params.imageFile.path).toString('base64'),
+      };
+    }
+
+    const hermesAgent = storage.getAgent('HERMES');
+    const structured = await generateStructuredJson<{
+      intent: 'chat' | 'radar_search' | 'orchestrate_full' | 'analyze_only' | 'autonomous_cycle';
+      radarQuery?: string;
+      reply: string;
+      visualAnalysis?: string;
+      suggestedActions: Array<{
+        label: string;
+        actionType:
+          | 'navigate'
+          | 'run_pipeline'
+          | 'orchestrate_all'
+          | 'search_radar'
+          | 'create_agent'
+          | 'check_duplicates'
+          | 'propose_upgrade'
+          | 'send_prompt'
+          | 'run_autonomous_cycle'
+          | 'audit_source'
+          | 'contact_source';
+        targetView?:
+          | 'dashboard'
+          | 'hermes'
+          | 'agents'
+          | 'upload'
+          | 'analysis'
+          | 'editor'
+          | 'history'
+          | 'settings';
+        videoId?: string;
+        agentId?: string;
+        prompt?: string;
+      }>;
+    }>({
+      systemInstruction: `${hermesAgent?.systemInstruction ?? ''}
+Você atua como o ORQUESTRADOR CENTRAL da FÁBRICA DE CORTES GTA 6 DARK e PAINEL MULTIMODAL.
+Classifique a intenção real do operador no campo "intent":
+- "orchestrate_full": quando o operador pedir para executar o fluxo completo (PROCURAR -> ANALISAR -> CORTAR -> ENTREGAR), produzir os 3 cortes automáticos ou rodar a fábrica inteira por comando único (e NÃO houver imagem anexada).
+- "autonomous_cycle": quando o operador pedir especificamente para rodar o ciclo autônomo do RADAR e CONTATO, investigar fontes/canais, auditar direitos, contatar criadores ou buscar matéria-prima de forma autônoma.
+- "radar_search": quando o operador pedir especificamente para procurar/pesquisar vídeos ou lives de GTA 6 no YouTube (sem pedir cortes ainda). Informe também "radarQuery".
+- "analyze_only": quando pedir apenas para analisar o vídeo já enviado sem cortar ainda.
+- "chat": perguntas gerais, auditorias, criação de agentes ou quando houver imagem anexada (faça análise visual avançada em "visualAnalysis").
+
 Sempre forneça 2 a 4 botões de ação (suggestedActions) usando ESTRITAMENTE:
-- actionType válido: "navigate", "run_pipeline", "create_agent", "check_duplicates", "propose_upgrade" ou "send_prompt".
+- actionType válido: "navigate", "orchestrate_all", "search_radar", "run_pipeline", "create_agent", "check_duplicates", "propose_upgrade", "send_prompt", "run_autonomous_cycle", "audit_source" ou "contact_source".
 - targetView válido (quando actionType="navigate"): "dashboard", "hermes", "agents", "upload", "analysis", "editor", "history" ou "settings".`,
-    prompt: `Estado atual do estúdio:
+      prompt: `Estado atual do estúdio:
 ${JSON.stringify(contextDigest, null, 2)}
 
-Mensagem do operador:
+Comando/mensagem do operador:
 "${combinedUserText || 'Analise a imagem enviada e sugira as melhores ações criativas.'}"
 
 Responda em português brasileiro.`,
-    imagePart,
-    schema: {
-      type: Type.OBJECT,
-      properties: {
-        reply: { type: Type.STRING },
-        visualAnalysis: { type: Type.STRING },
-        suggestedActions: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              label: { type: Type.STRING },
-              actionType: { type: Type.STRING },
-              targetView: { type: Type.STRING },
-              videoId: { type: Type.STRING },
-              agentId: { type: Type.STRING },
-              prompt: { type: Type.STRING },
+      imagePart,
+      schema: {
+        type: Type.OBJECT,
+        required: ['intent', 'reply', 'suggestedActions'],
+        properties: {
+          intent: { type: Type.STRING },
+          radarQuery: { type: Type.STRING },
+          reply: { type: Type.STRING },
+          visualAnalysis: { type: Type.STRING },
+          suggestedActions: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                label: { type: Type.STRING },
+                actionType: { type: Type.STRING },
+                targetView: { type: Type.STRING },
+                videoId: { type: Type.STRING },
+                agentId: { type: Type.STRING },
+                prompt: { type: Type.STRING },
+              },
             },
           },
         },
       },
-    },
-  });
-
-  const validViews = new Set([
-    'dashboard',
-    'hermes',
-    'agents',
-    'upload',
-    'analysis',
-    'editor',
-    'history',
-    'settings',
-  ]);
-  const viewAliases: Record<string, HermesSuggestedAction['targetView']> = {
-    videos: 'upload',
-    video: 'upload',
-    cuts: 'editor',
-    corte: 'editor',
-    analise: 'analysis',
-    agente: 'agents',
-    historico: 'history',
-    config: 'settings',
-  };
-
-  const actions: HermesSuggestedAction[] = (structured.suggestedActions ?? [])
-    .slice(0, 4)
-    .map((a, idx) => {
-      const rawType = String(a.actionType || 'navigate');
-      const normalizedType: HermesSuggestedAction['actionType'] =
-        rawType === 'prompt'
-          ? 'send_prompt'
-          : (['navigate', 'run_pipeline', 'create_agent', 'check_duplicates', 'propose_upgrade', 'send_prompt'].includes(rawType)
-              ? (rawType as HermesSuggestedAction['actionType'])
-              : 'navigate');
-
-      const rawView = String(a.targetView || '').toLowerCase();
-      const normalizedView = validViews.has(rawView)
-        ? (rawView as HermesSuggestedAction['targetView'])
-        : viewAliases[rawView];
-
-      const cleanOptionalId = (val?: string) => {
-        const s = String(val ?? '').trim();
-        if (!s || /^(none|none_yet|null|undefined|n\/a)$/i.test(s)) return undefined;
-        return s;
-      };
-
-      return {
-        id: `sact-${Date.now()}-${idx}`,
-        label: a.label || 'Abrir painel',
-        actionType: normalizedType,
-        targetView: normalizedView ?? (normalizedType === 'navigate' ? 'upload' : undefined),
-        videoId: cleanOptionalId(a.videoId),
-        agentId: cleanOptionalId(a.agentId),
-        prompt: a.prompt?.trim() || undefined,
-      };
     });
 
-  const hermesReply = storage.addHermesMessage({
-    role: 'hermes',
-    text: structured.reply || 'Pronto para executar a próxima ação no estúdio.',
-    inputModality: modality,
-    visualAnalysis: structured.visualAnalysis || undefined,
-    suggestedActions: actions,
-  });
+    const intent = imagePart ? 'chat' : structured.intent;
+    let attachedRadar: RadarResult[] | undefined;
+    let attachedCutIds: string[] | undefined;
+    let attachedStages: PipelineStageState[] | undefined;
+    let finalReplyText = structured.reply || 'Pronto para executar a próxima ação no estúdio.';
+
+    // Execute real orchestrated agent actions when commanded
+    if (intent === 'autonomous_cycle') {
+      try {
+        const report = await executeAutonomousRadarCycle({
+          query: structured.radarQuery || 'GTA 6 gameplay live',
+        });
+        attachedRadar = report.radarResults;
+        finalReplyText = `[CICLO AUTÔNOMO CONCLUÍDO]\n${report.summaryText}\n\n• Fontes no radar: ${report.radarResults.length}\n• Novas fontes encontradas: ${report.newSourcesFound}\n• Fontes auditadas: ${report.sourcesAudited}\n• Contatos preparados/registrados: ${report.contactsDispatched}\n• Prontas para produção: ${report.verifiedReadyForProduction}\n\nNota de Segurança: O silêncio nunca é considerado consentimento. A edição só é liberada com autorização comercial escrita e verificada ou via upload autorizado pelo operador.`;
+      } catch (err) {
+        finalReplyText = `Falha na execução do ciclo autônomo do RADAR: ${formatGeminiError(err)}`;
+      }
+    } else if (intent === 'radar_search') {
+      try {
+        const radarOut = await runRadarDiscovery(structured.radarQuery || 'GTA 6 gameplay live', {
+          forwardToHermesChat: false,
+        });
+        attachedRadar = radarOut.results;
+        finalReplyText = `RADAR concluiu a pesquisa real na YouTube Data API v3 para "${radarOut.queryUsed}": ${radarOut.results.length} vídeos únicos listados abaixo (${radarOut.liveCount} transmissão(ões) ao vivo identificada(s)). Lembrando que links do YouTube não autorizam download direto — para produzir os cortes 9:16, envie um arquivo autorizado em Upload de Vídeos.`;
+      } catch (err) {
+        finalReplyText = `RADAR encontrou um bloqueio real: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    } else if (intent === 'orchestrate_full') {
+      try {
+        const orch = await orchestrateFactoryFlow({
+          command: combinedUserText,
+          radarQuery: structured.radarQuery,
+        });
+        attachedStages = orch.stages;
+        attachedRadar = orch.radarResults.length > 0 ? orch.radarResults : undefined;
+        attachedCutIds = orch.cuts.length > 0 ? orch.cuts.map((c) => c.id) : undefined;
+        finalReplyText = orch.summaryText;
+        if (!orch.videoId) {
+          structured.suggestedActions = [
+            {
+              label: 'Enviar vídeo autorizado',
+              actionType: 'navigate',
+              targetView: 'upload',
+            },
+            ...(structured.suggestedActions ?? []).slice(0, 2),
+          ];
+        }
+      } catch (err) {
+        const errText = formatGeminiError(err);
+        finalReplyText = `Falha controlada na orquestração do fluxo: ${errText}`;
+      }
+    } else if (intent === 'analyze_only') {
+      const latest = storage.getState().videos[0];
+      if (!latest) {
+        finalReplyText =
+          'Não há vídeo autorizado enviado no momento para o ANALISTA processar. Envie um arquivo de gameplay em Upload de vídeos para iniciar a análise.';
+      } else {
+        try {
+          const analysis = await analyzeVideoOnly(latest.id);
+          finalReplyText = `ANALISTA e TRANSCRITOR concluíram a leitura de "${latest.originalName}" (${analysis.modelUsed}): ${analysis.events.length} acontecimentos reais detectados com timestamps exatos. Abra a Central de Análise ou comande o corte de 3 Shorts.`;
+        } catch (err) {
+          finalReplyText = `ANALISTA encontrou um erro ao analisar "${latest.originalName}": ${formatGeminiError(err)}`;
+        }
+      }
+    }
+
+    const validViews = new Set([
+      'dashboard',
+      'hermes',
+      'agents',
+      'upload',
+      'analysis',
+      'editor',
+      'history',
+      'settings',
+    ]);
+    const viewAliases: Record<string, HermesSuggestedAction['targetView']> = {
+      videos: 'upload',
+      video: 'upload',
+      cuts: 'editor',
+      corte: 'editor',
+      analise: 'analysis',
+      agente: 'agents',
+      historico: 'history',
+      config: 'settings',
+    };
+
+    const allowedActionTypes = new Set([
+      'navigate',
+      'run_pipeline',
+      'orchestrate_all',
+      'search_radar',
+      'create_agent',
+      'check_duplicates',
+      'propose_upgrade',
+      'send_prompt',
+      'run_autonomous_cycle',
+      'audit_source',
+      'contact_source',
+    ]);
+
+    const validVideoIds = new Set(storage.getState().videos.map((v) => v.id));
+    const validAgentIds = new Set(storage.getState().agents.map((ag) => ag.id));
+
+    let actions: HermesSuggestedAction[] = (structured.suggestedActions ?? [])
+      .slice(0, 4)
+      .map((a, idx) => {
+        const rawType = String(a.actionType || 'navigate');
+        const normalizedType: HermesSuggestedAction['actionType'] =
+          rawType === 'prompt'
+            ? 'send_prompt'
+            : allowedActionTypes.has(rawType)
+              ? (rawType as HermesSuggestedAction['actionType'])
+              : 'navigate';
+
+        const rawView = String(a.targetView || '').toLowerCase();
+        const normalizedView = validViews.has(rawView)
+          ? (rawView as HermesSuggestedAction['targetView'])
+          : viewAliases[rawView];
+
+        const rawVideoId = String(a.videoId ?? '').trim();
+        const rawAgentId = String(a.agentId ?? '').trim();
+
+        return {
+          id: `sact-${Date.now()}-${idx}`,
+          label: String(a.label || 'Abrir painel').trim().slice(0, 60),
+          actionType: normalizedType,
+          targetView: normalizedView ?? (normalizedType === 'navigate' ? 'upload' : undefined),
+          videoId: validVideoIds.has(rawVideoId) ? rawVideoId : undefined,
+          agentId: validAgentIds.has(rawAgentId) ? rawAgentId : undefined,
+          prompt: a.prompt ? String(a.prompt).trim().slice(0, 220) : undefined,
+        };
+      });
+
+    if (attachedCutIds && attachedCutIds.length > 0) {
+      actions = [
+        {
+          id: `sact-${Date.now()}-editor`,
+          label: 'Abrir Editor dos 3 Shorts',
+          actionType: 'navigate',
+          targetView: 'editor',
+        },
+        {
+          id: `sact-${Date.now()}-history`,
+          label: 'Histórico Anti-Duplicação',
+          actionType: 'navigate',
+          targetView: 'history',
+        },
+        {
+          id: `sact-${Date.now()}-upload`,
+          label: 'Enviar novo vídeo',
+          actionType: 'navigate',
+          targetView: 'upload',
+        },
+      ];
+    }
+
+    const hermesReply = storage.addHermesMessage({
+      role: 'hermes',
+      text: finalReplyText,
+      inputModality: modality,
+      visualAnalysis: structured.visualAnalysis || undefined,
+      radarResults: attachedRadar,
+      deliveredCutIds: attachedCutIds,
+      pipelineStages: attachedStages,
+      suggestedActions: actions,
+    });
 
     storage.recordAgentRun(
       'HERMES',
       `chat-${Date.now()}`,
-      `Atendeu comando multimodal (${modality}) e gerou ${actions.length} ações sugeridas.`,
+      `Atendeu comando (${intent}/${modality}) e coordenou resposta no estúdio.`,
       Date.now() - startMs,
       true
     );
@@ -1016,6 +1486,7 @@ Responda em português brasileiro.`,
     return { userMessageId: userMsg.id, hermesReply };
   } catch (err) {
     storage.setAgentStatus('TRANSCRITOR', 'idle');
+    storage.setAgentStatus('RADAR', 'idle');
     storage.setAgentStatus('HERMES', 'idle');
     throw err;
   }
@@ -1057,7 +1528,7 @@ export async function createAutonomousAgent(params: {
       systemInstruction: string;
     }>({
       systemInstruction:
-        'Você é HERMES, arquiteto de agentes do estúdio GTA 6 DARK FACTORY. Crie instruções técnicas objetivas em português brasileiro.',
+        'Você é HERMES, arquiteto de agentes do estúdio FÁBRICA DE CORTES GTA 6 DARK. Crie instruções técnicas objetivas em português brasileiro.',
       prompt: `Crie um novo agente especializado com contexto compartilhado do estúdio:
 Nome: ${safeId}
 Papel: ${params.role}

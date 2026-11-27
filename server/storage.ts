@@ -4,9 +4,13 @@ import crypto from 'node:crypto';
 import type {
   AgentLogEntry,
   AgentProfile,
+  AuditEvidence,
+  ContactRecord,
   CutRecord,
   FactoryDatabaseState,
   HermesMessage,
+  RadarResult,
+  RightsAuditStatus,
   StudioSettings,
   VideoAnalysis,
   VideoRecord,
@@ -36,8 +40,40 @@ export function createDefaultAgents(): AgentProfile[] {
       description:
         'Orquestra o pipeline completo, distribui tarefas entre agentes, gerencia memória compartilhada e propõe melhorias isoladas com aprovação humana.',
       systemInstruction:
-        'Você é HERMES, diretor técnico e coordenador central do estúdio GTA 6 DARK FACTORY. Responda sempre em português brasileiro técnico e direto. Nunca invente cortes, timestamps ou métricas fictícias. Coordene ANALISTA, TRANSCRITOR, SELETOR, EDITOR, NARRADOR, LEGENDADOR, REVISOR e EXPORTADOR.',
-      model: 'gemini-4-hydrogen',
+        'Você é HERMES, diretor técnico e coordenador central do estúdio FÁBRICA DE CORTES GTA 6 DARK. Responda sempre em português brasileiro técnico e direto. Nunca invente cortes, timestamps ou métricas fictícias. Coordene RADAR, ANALISTA, TRANSCRITOR, SELETOR, EDITOR, NARRADOR, LEGENDADOR, REVISOR, ENTREGADOR e EXPORTADOR no fluxo PROCURAR → ANALISAR → CORTAR → ENTREGAR.',
+      model: 'gemini-3.5-flash',
+      status: 'idle',
+      version: '1.0.0',
+      isCustom: false,
+      workingMemory: [],
+      metrics: { tasksCompleted: 0, tasksFailed: 0, avgLatencyMs: 0, lastRunAt: null },
+      stagingUpgrade: null,
+    },
+    {
+      id: 'RADAR',
+      name: 'RADAR',
+      role: 'Pesquisador de Lives e Gameplays (YouTube Data API v3)',
+      description:
+        'Pesquisa lives e gameplays de GTA 6 via YouTube Data API v3, exibe metadados reais, evita duplicados e orienta sobre autorização de mídia.',
+      systemInstruction:
+        'Pesquise exclusivamente via YouTube Data API v3. Nunca invente links ou metadados e nunca contorne DRM; quando não houver mídia autorizada, oriente o upload manual.',
+      model: 'youtube-data-api-v3',
+      status: 'idle',
+      version: '1.0.0',
+      isCustom: false,
+      workingMemory: [],
+      metrics: { tasksCompleted: 0, tasksFailed: 0, avgLatencyMs: 0, lastRunAt: null },
+      stagingUpgrade: null,
+    },
+    {
+      id: 'CONTATO',
+      name: 'CONTATO',
+      role: 'Agente de Licenciamento e Contato com Criadores',
+      description:
+        'Localiza canais oficiais de criadores, prepara solicitações personalizadas de autorização e interpreta respostas recebidas sem gerar spam.',
+      systemInstruction:
+        'Conduza solicitações personalizadas e profissionais de autorização comercial para gameplay de GTA 6. Registre todas as tentativas e respostas com fidelidade. Nunca invente permissões e nunca considere silêncio como autorização.',
+      model: 'gemini-3.5-flash',
       status: 'idle',
       version: '1.0.0',
       isCustom: false,
@@ -173,6 +209,22 @@ export function createDefaultAgents(): AgentProfile[] {
       metrics: { tasksCompleted: 0, tasksFailed: 0, avgLatencyMs: 0, lastRunAt: null },
       stagingUpgrade: null,
     },
+    {
+      id: 'ENTREGADOR',
+      name: 'ENTREGADOR',
+      role: 'Disponibilização de Prévia e Downloads dos 3 Shorts',
+      description:
+        'Verifica os três MP4 9:16 gerados pelo EDITOR/REVISOR, disponibiliza pré-visualização imediata e gera links de download MP4 individuais.',
+      systemInstruction:
+        'Só libere a entrega após verificar existência, resolução 1080x1920, áudio sincronizado e tamanho válido dos MP4 produzidos.',
+      model: 'express-media-delivery',
+      status: 'idle',
+      version: '1.0.0',
+      isCustom: false,
+      workingMemory: [],
+      metrics: { tasksCompleted: 0, tasksFailed: 0, avgLatencyMs: 0, lastRunAt: null },
+      stagingUpgrade: null,
+    },
   ];
 }
 
@@ -206,7 +258,7 @@ function createInitialHermesMessages(): HermesMessage[] {
       id: crypto.randomUUID(),
       role: 'hermes',
       timestamp: new Date().toISOString(),
-      text: 'Painel GTA 6 DARK FACTORY operacional. Envie um vídeo de gameplay autorizado, fale pelo microfone ou anexe uma imagem de cena para iniciarmos a análise multimodal e a produção de cortes verticais 9:16 reais.',
+      text: 'Painel FÁBRICA DE CORTES GTA 6 DARK operacional. Envie um vídeo de gameplay autorizado, fale pelo microfone ou anexe uma imagem de cena para iniciarmos a análise multimodal e a produção de cortes verticais 9:16 reais.',
       inputModality: 'text',
       suggestedActions: [
         {
@@ -260,20 +312,32 @@ export class FactoryStorage {
               found.model === 'gemini-3.5-transcribe' || found.model === 'gemini-3.8-flash-lite-tts'
                 ? def.model
                 : found.model;
-            return { ...found, model: fixedModel };
+            const fixedInstruction =
+              typeof found.systemInstruction === 'string'
+                ? found.systemInstruction.replace(/GTA 6 DARK FACTORY/g, 'FÁBRICA DE CORTES GTA 6 DARK')
+                : found.systemInstruction;
+            return { ...found, model: fixedModel, systemInstruction: fixedInstruction };
           }),
           ...existingAgents.filter((a) => !defaultAgents.some((d) => d.id === a.id)),
         ];
+        const migratedMessages =
+          Array.isArray(parsed.hermesMessages) && parsed.hermesMessages.length > 0
+            ? parsed.hermesMessages.map((m) => ({
+                ...m,
+                text:
+                  typeof m.text === 'string'
+                    ? m.text.replace(/GTA 6 DARK FACTORY|GTA Dark Factory/g, 'FÁBRICA DE CORTES GTA 6 DARK')
+                    : m.text,
+              }))
+            : createInitialHermesMessages();
         return {
           videos: Array.isArray(parsed.videos) ? parsed.videos : [],
           analyses: Array.isArray(parsed.analyses) ? parsed.analyses : [],
           cuts: Array.isArray(parsed.cuts) ? parsed.cuts : [],
+          radarResults: Array.isArray(parsed.radarResults) ? parsed.radarResults : [],
           agents: mergedAgents,
           agentLogs: Array.isArray(parsed.agentLogs) ? parsed.agentLogs : [],
-          hermesMessages:
-            Array.isArray(parsed.hermesMessages) && parsed.hermesMessages.length > 0
-              ? parsed.hermesMessages
-              : createInitialHermesMessages(),
+          hermesMessages: migratedMessages,
           settings: { ...createDefaultSettings(), ...(parsed.settings ?? {}) },
         };
       } catch {
@@ -284,6 +348,7 @@ export class FactoryStorage {
       videos: [],
       analyses: [],
       cuts: [],
+      radarResults: [],
       agents: createDefaultAgents(),
       agentLogs: [],
       hermesMessages: createInitialHermesMessages(),
@@ -450,6 +515,85 @@ export class FactoryStorage {
   clearHermesMessages() {
     this.state.hermesMessages = createInitialHermesMessages();
     this.persist();
+  }
+
+  // Radar Results (deduplicated by YouTube videoId)
+  saveRadarResults(incoming: RadarResult[]): RadarResult[] {
+    const existingMap = new Map<string, RadarResult>();
+    for (const prev of this.state.radarResults) {
+      existingMap.set(prev.id, prev);
+    }
+    const byId = new Map<string, RadarResult>();
+    for (const r of incoming) {
+      const prev = existingMap.get(r.id);
+      if (prev) {
+        byId.set(r.id, {
+          ...r,
+          rightsAuditStatus: prev.rightsAuditStatus ?? 'pending_review',
+          contactRecord: prev.contactRecord ?? null,
+        });
+      } else {
+        byId.set(r.id, {
+          ...r,
+          rightsAuditStatus: r.rightsAuditStatus ?? 'pending_review',
+          contactRecord: r.contactRecord ?? null,
+        });
+      }
+    }
+    for (const prev of this.state.radarResults) {
+      if (!byId.has(prev.id)) {
+        byId.set(prev.id, prev);
+      }
+    }
+    this.state.radarResults = Array.from(byId.values()).slice(0, 30);
+    this.persist();
+    return incoming;
+  }
+
+  getRadarSource(id: string): RadarResult | undefined {
+    return this.state.radarResults.find((r) => r.id === id);
+  }
+
+  updateRadarSource(id: string, patch: Partial<RadarResult>): RadarResult | undefined {
+    const idx = this.state.radarResults.findIndex((r) => r.id === id);
+    if (idx === -1) return undefined;
+    const current = this.state.radarResults[idx];
+    const updated: RadarResult = {
+      ...current,
+      ...patch,
+      auditEvidence: patch.auditEvidence ?? current.auditEvidence ?? [],
+    };
+    this.state.radarResults[idx] = updated;
+    this.persist();
+    return updated;
+  }
+
+  addAuditEvidence(
+    sourceId: string,
+    evidence: Omit<AuditEvidence, 'id' | 'timestamp'>
+  ): RadarResult | undefined {
+    const source = this.getRadarSource(sourceId);
+    if (!source) return undefined;
+    const fullEvidence: AuditEvidence = {
+      id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+      ...evidence,
+    };
+    const evidenceList = [...(source.auditEvidence ?? []), fullEvidence];
+    return this.updateRadarSource(sourceId, {
+      auditEvidence: evidenceList,
+      rightsAuditStatus: evidence.decision,
+    });
+  }
+
+  updateContactRecord(sourceId: string, contact: ContactRecord): RadarResult | undefined {
+    return this.updateRadarSource(sourceId, {
+      contactRecord: contact,
+    });
+  }
+
+  getRadarSourcesByStatus(status: RightsAuditStatus): RadarResult[] {
+    return this.state.radarResults.filter((r) => r.rightsAuditStatus === status);
   }
 
   // Settings

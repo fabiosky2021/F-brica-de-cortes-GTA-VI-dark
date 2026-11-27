@@ -5,18 +5,26 @@ import path from 'node:path';
 import express from 'express';
 import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
-import type { CaptionSegment, CutRecord, SystemDiagnostics, VideoRecord } from './src/types.ts';
+import type { CaptionSegment, CutRecord, RightsAuditStatus, SystemDiagnostics, VideoRecord } from './src/types.ts';
 import {
   analyzeVideoOnly,
   approveAgentUpgradeHuman,
   createAutonomousAgent,
   evaluateAntiDuplication,
   handleHermesChat,
+  orchestrateFactoryFlow,
   proposeAgentImprovement,
   renderAndReviewCut,
+  runRadarDiscovery,
   runThreeCutPipeline,
   testAgentUpgradeIsolated,
 } from './server/agents.ts';
+import {
+  auditSourceRights,
+  executeAutonomousRadarCycle,
+  generateAndSendContactInquiry,
+  processContactReply,
+} from './server/contactAgent.ts';
 import { checkFfmpegDiagnostics, extractThumbnail, probeVideo } from './server/ffmpeg.ts';
 import {
   formatGeminiError,
@@ -25,6 +33,7 @@ import {
   resolveTtsModel,
   transcribeAudioFile,
 } from './server/gemini.ts';
+import { isYouTubeConfigured } from './server/radar.ts';
 import {
   ensureDirectories,
   OUTPUTS_DIR,
@@ -99,6 +108,7 @@ async function getDiagnostics(): Promise<SystemDiagnostics> {
   return {
     ...ff,
     geminiConfigured: isGeminiConfigured(),
+    youtubeConfigured: isYouTubeConfigured(),
     availableModels,
     ttsAvailable,
     storageDriver: 'local-json-firebase-ready',
@@ -193,11 +203,23 @@ app.post('/api/videos/upload', uploadVideo.single('video'), async (req, res) => 
       Math.min(probe.durationSec * 0.25, 3)
     );
 
+    const ext = path.extname(file.originalname || file.filename).toLowerCase();
+    const extMimeMap: Record<string, string> = {
+      '.mp4': 'video/mp4',
+      '.mov': 'video/quicktime',
+      '.webm': 'video/webm',
+      '.mkv': 'video/x-matroska',
+    };
+    const normalizedMime =
+      file.mimetype && file.mimetype.startsWith('video/')
+        ? file.mimetype
+        : extMimeMap[ext] ?? 'video/mp4';
+
     const record: VideoRecord = {
       id: videoId,
       originalName: file.originalname,
       filename: file.filename,
-      mimeType: file.mimetype || 'video/mp4',
+      mimeType: normalizedMime,
       sizeBytes: file.size,
       durationSec: probe.durationSec,
       width: probe.width,
@@ -568,6 +590,144 @@ app.post('/api/hermes/clear', (_req, res) => {
   res.json({ db: storage.getState() });
 });
 
+// RADAR: YouTube Data API v3 Search
+app.post('/api/radar/search', async (req, res) => {
+  try {
+    const query = typeof req.body?.query === 'string' ? req.body.query : undefined;
+    const result = await runRadarDiscovery(query);
+    res.json({ ...result, db: storage.getState() });
+  } catch (err) {
+    res.status(isYouTubeConfigured() ? 500 : 400).json({
+      error: err instanceof Error ? err.message : 'Falha na pesquisa do RADAR.',
+      youtubeConfigured: isYouTubeConfigured(),
+      db: storage.getState(),
+    });
+  }
+});
+
+// RADAR & CONTATO: Consultar fontes descobertas com filtro opcional por status de auditoria
+app.get('/api/radar/sources', (req, res) => {
+  try {
+    const status = typeof req.query?.status === 'string' ? (req.query.status as RightsAuditStatus) : undefined;
+    const sources = status ? storage.getRadarSourcesByStatus(status) : (storage.getState().radarResults ?? []);
+    res.json({ sources, count: sources.length, db: storage.getState() });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Falha ao consultar fontes.' });
+  }
+});
+
+// RADAR & CONTATO: Obter detalhes e histórico de uma fonte específica
+app.get('/api/radar/sources/:id', (req, res) => {
+  const source = storage.getRadarSource(req.params.id);
+  if (!source) {
+    res.status(404).json({ error: `Fonte "${req.params.id}" não encontrada no histórico do RADAR.` });
+    return;
+  }
+  res.json({ source, db: storage.getState() });
+});
+
+// RADAR & CONTATO: Auditoria rigorosa de direitos de uma fonte
+app.post('/api/radar/sources/:id/audit', async (req, res) => {
+  try {
+    const manualEvidence = req.body?.manualEvidence;
+    const result = await auditSourceRights(req.params.id, manualEvidence);
+    res.json({
+      source: result.source,
+      evidence: result.evidence,
+      db: storage.getState(),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: formatGeminiError(err),
+    });
+  }
+});
+
+// CONTATO: Gerar e registrar/enviar solicitação de autorização comercial personalizada
+app.post('/api/radar/sources/:id/contact', async (req, res) => {
+  try {
+    const { channelUrl, creatorEmail, customMessage, language } = req.body ?? {};
+    const result = await generateAndSendContactInquiry(req.params.id, {
+      manualRecipient: creatorEmail || channelUrl,
+      manualMessage: customMessage,
+      language,
+    });
+    res.json({
+      source: result.source,
+      contact: result.contact,
+      db: storage.getState(),
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Falha ao registrar contato com o criador.',
+    });
+  }
+});
+
+// CONTATO: Monitoramento e interpretação de respostas de criadores
+app.post('/api/radar/sources/:id/reply', async (req, res) => {
+  try {
+    const replyText = typeof req.body?.replyText === 'string' ? req.body.replyText.trim() : '';
+    if (!replyText) {
+      res.status(400).json({ error: 'Envie o texto real da resposta recebida do criador.' });
+      return;
+    }
+    const result = await processContactReply(req.params.id, replyText);
+    res.json({
+      source: result.source,
+      contact: result.contact,
+      interpretation: result.interpretation,
+      db: storage.getState(),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: formatGeminiError(err),
+    });
+  }
+});
+
+// RADAR + CONTATO: Ciclo Autônomo Completo (Pesquisa contínua -> Auditoria -> Contato com anti-spam)
+app.post('/api/radar/autonomous-cycle', async (req, res) => {
+  try {
+    const { query, autoContactCandidates } = req.body ?? {};
+    const report = await executeAutonomousRadarCycle({
+      query,
+      maxContactsToDispatch: autoContactCandidates ? 3 : 1,
+    });
+    res.json({ report, db: storage.getState() });
+  } catch (err) {
+    res.status(500).json({
+      error: formatGeminiError(err),
+    });
+  }
+});
+
+// HERMES Single-Command Central Orchestration (PROCURAR -> ANALISAR -> CORTAR -> ENTREGAR)
+app.post('/api/hermes/orchestrate', async (req, res) => {
+  try {
+    const { command, videoId, radarQuery, enableNarration, skipRadar } = req.body as {
+      command?: string;
+      videoId?: string;
+      radarQuery?: string;
+      enableNarration?: boolean;
+      skipRadar?: boolean;
+    };
+    const result = await orchestrateFactoryFlow({
+      command,
+      videoId,
+      radarQuery,
+      enableNarration,
+      skipRadar,
+    });
+    res.json({ ...result, db: storage.getState() });
+  } catch (err) {
+    res.status(500).json({
+      error: formatGeminiError(err),
+      db: storage.getState(),
+    });
+  }
+});
+
 // Autonomous Agents & Sandbox Self-Improvement
 app.post('/api/agents', async (req, res) => {
   try {
@@ -658,7 +818,7 @@ async function startServer() {
   }
 
   const httpServer = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`GTA 6 DARK FACTORY server listening on http://0.0.0.0:${PORT}`);
+    console.log(`FÁBRICA DE CORTES GTA 6 DARK server listening on http://0.0.0.0:${PORT}`);
   });
   httpServer.requestTimeout = 10 * 60 * 1000;
   httpServer.headersTimeout = 10 * 60 * 1000;

@@ -74,7 +74,7 @@ export function OverviewPanel({
           <div className="relative min-h-[200px] lg:min-h-full bg-[#0C1018] overflow-hidden border-t lg:border-t-0 lg:border-l border-white/10">
             <img
               src="/src/assets/images/dark_factory_banner_1795747133688.jpg"
-              alt="Sala de controle noturna do estúdio GTA 6 Dark Factory"
+              alt="Sala de controle noturna do estúdio FÁBRICA DE CORTES GTA 6 DARK"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
               onError={(e) => {

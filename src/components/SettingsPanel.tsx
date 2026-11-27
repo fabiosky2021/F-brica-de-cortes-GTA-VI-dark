@@ -75,6 +75,14 @@ export function SettingsPanel({
               Local JSON Store · Arquitetura pronta para Firebase
             </p>
           </div>
+          <div className="space-y-1 sm:col-span-2">
+            <p className="text-slate-400">YouTube Data API v3 (Agente RADAR)</p>
+            <p className="font-mono text-slate-200">
+              {diagnostics?.youtubeConfigured
+                ? 'Chave YOUTUBE_API_KEY ativa no servidor (busca automática habilitada)'
+                : 'Chave YOUTUBE_API_KEY pendente em Settings > Secrets (upload manual autorizado ativo)'}
+            </p>
+          </div>
           <div className="sm:col-span-2 space-y-1 pt-2 border-t border-white/[0.06]">
             <p className="text-slate-400">
               Modelos Gemini disponíveis na conta ({diagnostics?.availableModels?.length ?? 0}) · TTS opcional:{' '}
@@ -218,7 +226,7 @@ export function SettingsPanel({
                     firebaseConfig: { ...form.firebaseConfig, projectId: e.target.value },
                   })
                 }
-                placeholder="ex: gta6-dark-factory-prod"
+                placeholder="ex: fabrica-cortes-gta6-dark-prod"
                 className="w-full h-9 px-3 rounded-lg bg-[#090B0F] border border-white/15 text-xs font-mono text-white"
               />
             </label>
@@ -233,7 +241,7 @@ export function SettingsPanel({
                     firebaseConfig: { ...form.firebaseConfig, storageBucket: e.target.value },
                   })
                 }
-                placeholder="ex: gta6-dark-factory.appspot.com"
+                placeholder="ex: fabrica-cortes-gta6-dark.appspot.com"
                 className="w-full h-9 px-3 rounded-lg bg-[#090B0F] border border-white/15 text-xs font-mono text-white"
               />
             </label>

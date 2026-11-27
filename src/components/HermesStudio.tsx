@@ -1,9 +1,13 @@
 import { useRef, useState } from 'react';
 import {
   ArrowRight,
+  Download,
+  ExternalLink,
+  Film,
   ImagePlus,
   Loader2,
   Mic,
+  Radar,
   Send,
   Square,
   Trash2,
@@ -11,21 +15,33 @@ import {
 } from 'lucide-react';
 import { clearHermesHistory, sendHermesChat, transcribeVoiceAudio } from '../api';
 import type {
+  CutRecord,
   DashboardView,
   FactoryDatabaseState,
   HermesMessage,
   HermesSuggestedAction,
 } from '../types';
-import { formatDateTime } from '../utils/format';
+import { cutStatusLabel, formatBytes, formatDateTime, formatTimecode } from '../utils/format';
 
 interface HermesStudioProps {
   db: FactoryDatabaseState;
   onDatabaseUpdate: (db: FactoryDatabaseState) => void;
   onExecuteAction: (action: HermesSuggestedAction) => void;
   onNavigate: (view: DashboardView) => void;
+  onOpenCutInEditor?: (cutId: string) => void;
 }
 
 const QUICK_SUGGESTIONS = [
+  {
+    id: 'qs-0',
+    label: 'Executar fluxo completo (Procurar → Entregar)',
+    prompt: 'Execute o fluxo completo PROCURAR, ANALISAR, CORTAR e ENTREGAR com os agentes.',
+  },
+  {
+    id: 'qs-radar',
+    label: 'Buscar GTA 6 no YouTube (Radar)',
+    prompt: 'Pesquise lives e gameplays de GTA 6 no YouTube usando o agente Radar.',
+  },
   {
     id: 'qs-1',
     label: 'Analisar último vídeo enviado',
@@ -52,6 +68,8 @@ export function HermesStudio({
   db,
   onDatabaseUpdate,
   onExecuteAction,
+  onNavigate,
+  onOpenCutInEditor,
 }: HermesStudioProps) {
   const [inputText, setInputText] = useState('');
   const [selectedImage, setSelectedImage] = useState<File | null>(null);
@@ -246,6 +264,166 @@ export function HermesStudio({
                   </p>
                 </div>
               )}
+
+              {msg.pipelineStages && msg.pipelineStages.length > 0 && (
+                <div className="rounded-lg border border-white/10 bg-[#0D131D] p-3.5 space-y-2.5">
+                  <p className="text-xs font-semibold text-cyan-400 font-mono">
+                    FLUXO HERMES · PROCURAR → ANALISAR → CORTAR → ENTREGAR
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    {msg.pipelineStages.map((st) => {
+                      const tone =
+                        st.status === 'completed'
+                          ? 'border-emerald-500/35 bg-emerald-950/20 text-emerald-300'
+                          : st.status === 'blocked'
+                            ? 'border-amber-500/35 bg-amber-950/20 text-amber-300'
+                            : st.status === 'error'
+                              ? 'border-rose-500/35 bg-rose-950/25 text-rose-300'
+                              : 'border-cyan-500/30 bg-cyan-950/20 text-cyan-300';
+                      return (
+                        <div key={st.stage} className={`rounded-lg border p-2.5 space-y-1 ${tone}`}>
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                            <span className="font-semibold">{st.stage}</span>
+                            <span className="opacity-85">{st.agent}</span>
+                          </div>
+                          <p className="text-[11px] text-slate-300 leading-snug">{st.message}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {msg.radarResults && msg.radarResults.length > 0 && (
+                <div className="rounded-lg border border-white/10 bg-[#0D131D] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-400">
+                      <Radar className="w-3.5 h-3.5" />
+                      <span>RADAR · Resultados YouTube ({msg.radarResults.length})</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('upload')}
+                      className="text-[11px] text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                    >
+                      Enviar vídeo autorizado
+                    </button>
+                  </div>
+                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    {msg.radarResults.map((item) => (
+                      <div
+                        key={item.id}
+                        className="rounded-lg border border-white/10 bg-[#121824] p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {item.isLive && (
+                              <span className="px-1.5 py-0.5 rounded border border-rose-500/40 bg-rose-950/40 text-[10px] font-mono font-semibold text-rose-300 shrink-0">
+                                AO VIVO
+                              </span>
+                            )}
+                            <p className="text-xs font-medium text-white truncate">{item.title}</p>
+                          </div>
+                          <p className="text-[11px] text-slate-400 font-mono truncate">
+                            {item.channelTitle} · {item.durationText} · {formatDateTime(item.publishedAt)}
+                          </p>
+                          <p className="text-[11px] text-amber-300/90">{item.accessNotice}</p>
+                        </div>
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-white/15 bg-white/5 text-[11px] text-slate-200 hover:bg-white/10 shrink-0 self-start sm:self-center"
+                        >
+                          <span>Abrir link</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {msg.deliveredCutIds && msg.deliveredCutIds.length > 0 && (() => {
+                const deliveredCuts = msg.deliveredCutIds
+                  .map((id) => db.cuts.find((c) => c.id === id))
+                  .filter((c): c is CutRecord => Boolean(c));
+                if (deliveredCuts.length === 0) return null;
+                return (
+                  <div className="rounded-lg border border-emerald-500/25 bg-[#0D131D] p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                        <Film className="w-3.5 h-3.5" />
+                        <span>ENTREGADOR · {deliveredCuts.length} Shorts 9:16 Prontos</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('editor')}
+                        className="text-[11px] text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                      >
+                        Abrir todos no Editor
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {deliveredCuts.map((cut) => (
+                        <div
+                          key={cut.id}
+                          className="rounded-lg border border-white/10 bg-[#121824] p-2.5 space-y-2 flex flex-col"
+                        >
+                          <div className="w-full max-w-[180px] mx-auto aspect-[9/16] rounded bg-black border border-white/10 overflow-hidden flex items-center justify-center">
+                            {cut.outputUrl ? (
+                              <video
+                                key={`${cut.id}-${cut.renderedAt}`}
+                                src={`${cut.outputUrl}?t=${encodeURIComponent(cut.renderedAt ?? '')}`}
+                                controls
+                                playsInline
+                                preload="metadata"
+                                className="w-full h-full object-contain"
+                              />
+                            ) : (
+                              <span className="text-[11px] text-slate-500 px-2 text-center">
+                                {cutStatusLabel(cut.status)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="space-y-0.5 flex-1">
+                            <p className="text-xs font-medium text-white line-clamp-2">
+                              {cut.title}
+                            </p>
+                            <p className="text-[11px] font-mono text-slate-400 tabular-nums">
+                              {cut.width}x{cut.height} · {formatTimecode(cut.durationSec)} ·{' '}
+                              {formatBytes(cut.outputSizeBytes)}
+                            </p>
+                            <p className="text-[11px] font-mono text-emerald-400">
+                              Status: {cutStatusLabel(cut.status)}
+                            </p>
+                          </div>
+                          <div className="flex flex-col gap-1.5 pt-1">
+                            {cut.outputUrl && (
+                              <a
+                                href={`${cut.outputUrl}?download=1`}
+                                className="h-8 px-2.5 rounded bg-cyan-500 text-slate-950 font-semibold text-xs hover:bg-cyan-400 inline-flex items-center justify-center gap-1.5"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>Baixar MP4</span>
+                              </a>
+                            )}
+                            {onOpenCutInEditor && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenCutInEditor(cut.id)}
+                                className="h-7 px-2 rounded border border-white/15 text-[11px] text-slate-300 hover:bg-white/10 cursor-pointer"
+                              >
+                                Abrir no editor
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {msg.suggestedActions && msg.suggestedActions.length > 0 && (
                 <div className="pt-1 flex flex-wrap gap-2">

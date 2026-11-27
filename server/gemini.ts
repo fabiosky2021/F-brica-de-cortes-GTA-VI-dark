@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { GoogleGenAI, Type } from '@google/genai';
 
 const PRIMARY_MULTIMODAL_CANDIDATES = [
@@ -30,6 +31,7 @@ function getAiClient(): GoogleGenAI {
   }
   return new GoogleGenAI({
     apiKey,
+    apiVersion: 'v1beta',
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -172,16 +174,34 @@ function isTransientCapacityError(err: unknown): boolean {
     raw.includes('limite de requisições') ||
     raw.includes('not_found') ||
     raw.includes('404') ||
-    raw.includes('não está disponível')
+    raw.includes('não está disponível') ||
+    raw.includes('timeout') ||
+    raw.includes('tempo limite')
   );
 }
 
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`Timeout após ${Math.round(timeoutMs / 1000)}s aguardando resposta do modelo Gemini.`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function withModelFallback<T>(
-  fn: (model: string) => Promise<T>
+  fn: (model: string) => Promise<T>,
+  timeoutMs = 55000
 ): Promise<{ result: T; modelUsed: string }> {
   const baseCandidates = await resolveMultimodalCandidates();
   const now = Date.now();
-  // Try healthy candidates first, then cooled-down candidates as last resort
   const healthy = baseCandidates.filter((m) => (modelCooldownUntil.get(m) ?? 0) <= now);
   const cooled = baseCandidates.filter((m) => (modelCooldownUntil.get(m) ?? 0) > now);
   const orderedCandidates = [...healthy, ...cooled];
@@ -189,8 +209,7 @@ export async function withModelFallback<T>(
 
   for (const model of orderedCandidates) {
     try {
-      // Zero duplicate retries on the same model here so 503/429 immediately fails over
-      const result = await fn(model);
+      const result = await withTimeout(fn(model), timeoutMs);
       return { result, modelUsed: model };
     } catch (err) {
       lastError = err;
@@ -338,11 +357,23 @@ export async function generatePtBrNarrationWav(
   return fs.existsSync(outWavPath) && fs.statSync(outWavPath).size > 44;
 }
 
+function normalizeVideoMimeType(videoPath: string, mimeType: string): string {
+  if (mimeType && mimeType.startsWith('video/')) {
+    return mimeType;
+  }
+  const ext = path.extname(videoPath).toLowerCase();
+  if (ext === '.mov') return 'video/quicktime';
+  if (ext === '.webm') return 'video/webm';
+  if (ext === '.mkv') return 'video/x-matroska';
+  return 'video/mp4';
+}
+
 export async function uploadVideoToGeminiAndWait(videoPath: string, mimeType: string) {
   const ai = getAiClient();
+  const safeMimeType = normalizeVideoMimeType(videoPath, mimeType);
   const uploaded = await ai.files.upload({
     file: videoPath,
-    config: { mimeType },
+    config: { mimeType: safeMimeType },
   });
 
   if (!uploaded.name) {
@@ -409,7 +440,7 @@ export async function analyzeGameplayVideoWithGemini(params: {
   const { ai, file } = await uploadVideoToGeminiAndWait(params.videoPath, params.mimeType);
 
   try {
-    const prompt = `Você é o agente ANALISTA do estúdio GTA 6 DARK FACTORY.
+    const prompt = `Você é o agente ANALISTA do estúdio FÁBRICA DE CORTES GTA 6 DARK.
 Duração exata do vídeo enviado: ${params.durationSec.toFixed(2)} segundos.
 Transcrição prévia do áudio capturada pelo agente TRANSCRITOR:
 ${params.rawAudioTranscript || '(Nenhuma fala verbal detectada ou vídeo apenas com áudio ambiente/música/efeitos)'}
@@ -430,7 +461,7 @@ INSTRUÇÕES OBRIGATÓRIAS:
           {
             fileData: {
               fileUri: file.uri,
-              mimeType: file.mimeType ?? params.mimeType,
+              mimeType: normalizeVideoMimeType(params.videoPath, file.mimeType ?? params.mimeType),
             },
           },
           { text: prompt },
@@ -489,7 +520,8 @@ INSTRUÇÕES OBRIGATÓRIAS:
             },
           },
         },
-      })
+      }),
+      95000
     );
 
     const jsonText = (response.text ?? '{}').trim();

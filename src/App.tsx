@@ -127,6 +127,19 @@ export default function App() {
       setView(action.targetView);
       return;
     }
+    if (action.actionType === 'orchestrate_all') {
+      const targetVid = action.videoId || db?.videos[0]?.id;
+      if (targetVid) {
+        await handleRunPipeline(targetVid, false);
+      } else {
+        setView('upload');
+      }
+      return;
+    }
+    if (action.actionType === 'search_radar' || action.actionType === 'run_autonomous_cycle' || action.actionType === 'audit_source' || action.actionType === 'contact_source') {
+      setView('upload');
+      return;
+    }
     if (action.actionType === 'run_pipeline') {
       const targetVid = action.videoId || db?.videos[0]?.id;
       if (targetVid) {
@@ -175,13 +188,13 @@ export default function App() {
           <div className="w-8 h-8 rounded-lg overflow-hidden border border-white/15 shrink-0 bg-[#090B0F]">
             <img
               src="/src/assets/images/hermes_studio_emblem_1795747133596.jpg"
-              alt="GTA 6 Dark Factory"
+              alt="FÁBRICA DE CORTES GTA 6 DARK"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
           </div>
-          <span className="font-display font-semibold text-sm tracking-tight text-white whitespace-nowrap">
-            GTA 6 DARK FACTORY
+          <span className="font-display font-semibold text-xs leading-tight tracking-tight text-white">
+            FÁBRICA DE CORTES GTA 6 DARK
           </span>
         </div>
 
@@ -226,8 +239,8 @@ export default function App() {
           />
           <aside className="relative z-10 w-72 max-w-[85vw] bg-[#0D1017] border-r border-white/10 flex flex-col">
             <div className="h-14 px-4 border-b border-white/10 flex items-center justify-between">
-              <span className="font-display font-semibold text-sm text-white">
-                GTA 6 DARK FACTORY
+              <span className="font-display font-semibold text-xs leading-tight text-white">
+                FÁBRICA DE CORTES GTA 6 DARK
               </span>
               <button
                 type="button"
@@ -357,6 +370,10 @@ export default function App() {
                   onDatabaseUpdate={(nextDb) => setDb(nextDb)}
                   onExecuteAction={handleHermesSuggestedAction}
                   onNavigate={navigateTo}
+                  onOpenCutInEditor={(cutId) => {
+                    setSelectedCutId(cutId);
+                    navigateTo('editor');
+                  }}
                 />
               )}
 

@@ -1,5 +1,7 @@
 export type AgentId =
   | 'HERMES'
+  | 'RADAR'
+  | 'CONTATO'
   | 'ANALISTA'
   | 'TRANSCRITOR'
   | 'SELETOR'
@@ -8,6 +10,7 @@ export type AgentId =
   | 'LEGENDADOR'
   | 'REVISOR'
   | 'EXPORTADOR'
+  | 'ENTREGADOR'
   | string;
 
 export type AgentStatus = 'idle' | 'active' | 'testing' | 'error';
@@ -172,12 +175,97 @@ export interface CutRecord {
   errorMessage?: string;
 }
 
+export type RightsAuditStatus =
+  | 'pending_review'
+  | 'permission_required'
+  | 'permission_requested'
+  | 'permission_received'
+  | 'rights_verified'
+  | 'rejected';
+
+export interface AuditEvidence {
+  id: string;
+  timestamp: string;
+  auditorAgent: string;
+  sourceType: 'youtube_video' | 'youtube_channel' | 'external_statement';
+  recordedBy?: string;
+  publishedBy?: string;
+  hasRockstarCommercialRights: boolean;
+  hasThirdPartyMusicRestrictions: boolean;
+  declaredLicense?: string;
+  evidenceNotes: string;
+  decision: RightsAuditStatus;
+}
+
+export interface ContactRecord {
+  id?: string;
+  recipient: string;
+  recipientName?: string;
+  channelUrl?: string;
+  language?: 'pt' | 'en';
+  sentAt: string;
+  message: string;
+  status: 'draft' | 'sent' | 'replied_approved' | 'replied_rejected' | 'failed' | 'no_reply';
+  replyReceivedAt?: string;
+  rawReplyText?: string;
+  replyInterpretation?: string;
+  integrationUsed?: 'official_email_draft' | 'smtp_gateway' | 'platform_inquiry_recorded';
+  replyNote?: string;
+}
+
+export interface RadarResult {
+  id: string;
+  title: string;
+  channelTitle: string;
+  channelId?: string;
+  publishedAt: string;
+  durationText: string;
+  durationSec: number;
+  url: string;
+  thumbnailUrl: string;
+  isLive: boolean;
+  mediaAccessStatus: 'youtube_link_only_requires_authorized_upload';
+  accessNotice: string;
+  foundAt: string;
+  rightsAuditStatus: RightsAuditStatus;
+  contactRecord: ContactRecord | null;
+  auditEvidence?: AuditEvidence[];
+  commercialViabilityScore?: number;
+  longGameplaySuitable?: boolean;
+}
+
+export interface AutonomousCycleReport {
+  cycleId: string;
+  timestamp: string;
+  sourcesSearched: number;
+  newSourcesFound: number;
+  sourcesAudited: number;
+  contactsDispatched: number;
+  permissionsPending: number;
+  verifiedReadyForProduction: number;
+  summaryText: string;
+  radarResults: RadarResult[];
+}
+
+export interface PipelineStageState {
+  stage: 'PROCURAR' | 'ANALISAR' | 'CORTAR' | 'ENTREGAR';
+  agent: string;
+  status: 'pending' | 'running' | 'completed' | 'blocked' | 'error';
+  message: string;
+  updatedAt: string;
+}
+
 export interface HermesSuggestedAction {
   id: string;
   label: string;
   actionType:
     | 'navigate'
     | 'run_pipeline'
+    | 'orchestrate_all'
+    | 'search_radar'
+    | 'run_autonomous_cycle'
+    | 'audit_source'
+    | 'contact_source'
     | 'create_agent'
     | 'check_duplicates'
     | 'propose_upgrade'
@@ -185,6 +273,7 @@ export interface HermesSuggestedAction {
   targetView?: DashboardView;
   videoId?: string;
   agentId?: string;
+  sourceId?: string;
   prompt?: string;
 }
 
@@ -197,6 +286,9 @@ export interface HermesMessage {
   imageUrl?: string;
   audioTranscript?: string;
   visualAnalysis?: string;
+  radarResults?: RadarResult[];
+  deliveredCutIds?: string[];
+  pipelineStages?: PipelineStageState[];
   suggestedActions?: HermesSuggestedAction[];
 }
 
@@ -227,10 +319,18 @@ export interface SystemDiagnostics {
   ffprobeAvailable: boolean;
   ffmpegVersion: string;
   geminiConfigured: boolean;
+  youtubeConfigured: boolean;
   availableModels?: string[];
   ttsAvailable?: boolean;
   storageDriver: 'local-json-firebase-ready';
   diskUsageBytes: number;
+  emailIntegration?: {
+    configured: boolean;
+    provider: 'smtp' | 'gmail_oauth' | 'none';
+    fromAddress: string | null;
+    statusDescription: string;
+    cooldownHours: number;
+  };
 }
 
 export type DashboardView =
@@ -247,6 +347,7 @@ export interface FactoryDatabaseState {
   videos: VideoRecord[];
   analyses: VideoAnalysis[];
   cuts: CutRecord[];
+  radarResults: RadarResult[];
   agents: AgentProfile[];
   agentLogs: AgentLogEntry[];
   hermesMessages: HermesMessage[];

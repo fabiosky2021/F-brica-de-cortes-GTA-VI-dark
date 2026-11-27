@@ -1,9 +1,14 @@
 import type {
   AgentProfile,
+  AuditEvidence,
+  AutonomousCycleReport,
   CaptionSegment,
+  ContactRecord,
   CutRecord,
   FactoryDatabaseState,
   HermesMessage,
+  RadarResult,
+  RightsAuditStatus,
   StudioSettings,
   SystemDiagnostics,
   VideoAnalysis,
@@ -174,6 +179,44 @@ export async function clearHermesHistory(): Promise<{ db: FactoryDatabaseState }
   return handleJson(res);
 }
 
+export async function searchRadar(query?: string): Promise<{
+  results: import('./types').RadarResult[];
+  skippedDuplicates: number;
+  liveCount: number;
+  queryUsed: string;
+  db: FactoryDatabaseState;
+}> {
+  const res = await fetch('/api/radar/search', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query }),
+  });
+  return handleJson(res);
+}
+
+export async function orchestrateHermes(payload: {
+  command?: string;
+  videoId?: string;
+  radarQuery?: string;
+  enableNarration?: boolean;
+  skipRadar?: boolean;
+}): Promise<{
+  stages: import('./types').PipelineStageState[];
+  radarResults: import('./types').RadarResult[];
+  videoId: string | null;
+  analysis: VideoAnalysis | null;
+  cuts: CutRecord[];
+  summaryText: string;
+  db: FactoryDatabaseState;
+}> {
+  const res = await fetch('/api/hermes/orchestrate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson(res);
+}
+
 export async function createAgent(payload: {
   name: string;
   role: string;
@@ -225,6 +268,81 @@ export async function updateSettings(
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
+  });
+  return handleJson(res);
+}
+
+export async function fetchRadarSources(
+  status?: RightsAuditStatus
+): Promise<{ sources: RadarResult[]; count: number; db: FactoryDatabaseState }> {
+  const url = status ? `/api/radar/sources?status=${encodeURIComponent(status)}` : '/api/radar/sources';
+  const res = await fetch(url);
+  return handleJson(res);
+}
+
+export async function fetchRadarSource(
+  id: string
+): Promise<{ source: RadarResult; db: FactoryDatabaseState }> {
+  const res = await fetch(`/api/radar/sources/${id}`);
+  return handleJson(res);
+}
+
+export async function auditRadarSource(
+  id: string,
+  manualEvidence?: {
+    reviewer?: string;
+    notes?: string;
+    sourceOwner?: string;
+    licenseType?: string;
+    commercialAllowed?: boolean;
+  }
+): Promise<{ source: RadarResult; evidence: AuditEvidence; db: FactoryDatabaseState }> {
+  const res = await fetch(`/api/radar/sources/${id}/audit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ manualEvidence }),
+  });
+  return handleJson(res);
+}
+
+export async function contactRadarSource(
+  id: string,
+  payload?: {
+    channelUrl?: string;
+    creatorEmail?: string;
+    customMessage?: string;
+    language?: 'pt' | 'en';
+  }
+): Promise<{ source: RadarResult; contact: ContactRecord; db: FactoryDatabaseState }> {
+  const res = await fetch(`/api/radar/sources/${id}/contact`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload ?? {}),
+  });
+  return handleJson(res);
+}
+
+export async function replyRadarSource(
+  id: string,
+  replyText: string
+): Promise<{ source: RadarResult; contact: ContactRecord; interpretation?: string; db: FactoryDatabaseState }> {
+  const res = await fetch(`/api/radar/sources/${id}/reply`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ replyText }),
+  });
+  return handleJson(res);
+}
+
+export async function runAutonomousRadarCycle(payload?: {
+  query?: string;
+  forceReAudit?: boolean;
+  autoContactCandidates?: boolean;
+}): Promise<{ report: AutonomousCycleReport; db: FactoryDatabaseState }> {
+  const res = await fetch('/api/radar/autonomous-cycle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload ?? {}),
   });
   return handleJson(res);
 }

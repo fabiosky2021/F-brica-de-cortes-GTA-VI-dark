@@ -222,7 +222,7 @@ export function buildSrtContent(captions: CaptionSegment[]): string {
 
 export function buildAssContent(captions: CaptionSegment[], fontSize = 54): string {
   const header = `[Script Info]
-Title: GTA 6 DARK FACTORY Subtitles
+Title: FÁBRICA DE CORTES GTA 6 DARK Subtitles
 ScriptType: v4.00+
 PlayResX: 1080
 PlayResY: 1920
