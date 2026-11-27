@@ -1,0 +1,6 @@
+{
+  "name": "GTA 6 DARK FACTORY",
+  "description": "Estudio multimodal multiagente para analise de gameplay, corte vertical 9:16 com FFmpeg, legendagem em PT-BR e controle anti-duplicacao.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
