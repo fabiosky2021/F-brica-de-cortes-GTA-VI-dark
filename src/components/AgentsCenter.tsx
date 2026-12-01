@@ -188,7 +188,7 @@ export function AgentsCenter({ db, onDatabaseUpdate }: AgentsCenterProps) {
       <div className="grid lg:grid-cols-12 gap-6 items-start">
         {/* Agent Roster */}
         <div className="lg:col-span-5 border border-white/10 rounded-xl bg-[#111620] divide-y divide-white/[0.06]">
-          {db.agents.map((agent) => {
+          {db.agents.map((agent, index) => {
             const isSelected = agent.id === selectedAgent?.id;
             return (
               <button
@@ -200,10 +200,30 @@ export function AgentsCenter({ db, onDatabaseUpdate }: AgentsCenterProps) {
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-white">{agent.name}</span>
-                  <span className="text-xs font-mono text-slate-400 tabular-nums">
-                    v{agent.version} · {agent.metrics.tasksCompleted} exec
-                  </span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-[11px] font-mono text-cyan-400 shrink-0">
+                      #{String(index + 1).padStart(2, '0')}
+                    </span>
+                    <span className="text-sm font-semibold text-white truncate">{agent.name}</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${
+                        agent.status === 'active'
+                          ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                          : agent.status === 'error'
+                            ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                            : agent.status === 'testing'
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              : 'bg-white/5 text-slate-400 border-white/10'
+                      }`}
+                    >
+                      {agent.status}
+                    </span>
+                    <span className="text-xs font-mono text-slate-400 tabular-nums">
+                      v{agent.version} · {agent.metrics.tasksCompleted} exec
+                    </span>
+                  </div>
                 </div>
                 <p className="text-xs text-slate-400 mt-1">{agent.role}</p>
                 {agent.stagingUpgrade && (
@@ -324,9 +344,17 @@ export function AgentsCenter({ db, onDatabaseUpdate }: AgentsCenterProps) {
 
                       <button
                         type="button"
-                        disabled={busyAction === `approve-${selectedAgent.id}`}
+                        disabled={
+                          busyAction === `approve-${selectedAgent.id}` ||
+                          selectedAgent.stagingUpgrade.testResult?.passed !== true
+                        }
+                        title={
+                          selectedAgent.stagingUpgrade.testResult?.passed !== true
+                            ? 'Execute e aprove o teste isolado no Sandbox antes de promover para produção.'
+                            : 'Promover versão aprovada no Sandbox para produção'
+                        }
                         onClick={() => handleApproval(selectedAgent.id, true)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-semibold hover:bg-emerald-400 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-semibold hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>Aprovar para produção</span>

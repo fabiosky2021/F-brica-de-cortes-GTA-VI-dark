@@ -40,6 +40,31 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      fs: {
+        strict: true,
+        deny: [
+          '.env',
+          '.env.*',
+          'data',
+          'data/**',
+          'server',
+          'server/**',
+          'server.ts',
+          'package.json',
+          'package-lock.json',
+          'tsconfig.json',
+          'metadata.json',
+          'scripts',
+          'scripts/**',
+          'install.sh',
+          'install.ps1',
+          'instalar.bat',
+          'iniciar-estudio.sh',
+          'iniciar-estudio.bat',
+          'tests',
+          'tests/**',
+        ],
+      },
     },
   };
 });

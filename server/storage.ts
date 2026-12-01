@@ -5,10 +5,13 @@ import type {
   AgentLogEntry,
   AgentProfile,
   AuditEvidence,
+  AutomationRuntimeState,
   ContactRecord,
   CutRecord,
   FactoryDatabaseState,
   HermesMessage,
+  ProductionJob,
+  PublicationQueueItem,
   RadarResult,
   RightsAuditStatus,
   StudioSettings,
@@ -16,17 +19,28 @@ import type {
   VideoRecord,
 } from '../src/types.ts';
 
-export const DATA_DIR = path.resolve(process.cwd(), 'data');
+export function resolveDataDir(): string {
+  const override = process.env.FACTORY_DATA_DIR?.trim();
+  return override ? path.resolve(override) : path.resolve(process.cwd(), 'data');
+}
+
+export const DATA_DIR = resolveDataDir();
 export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 export const OUTPUTS_DIR = path.join(DATA_DIR, 'outputs');
 export const THUMBS_DIR = path.join(DATA_DIR, 'thumbs');
+export const AUDIT_FRAMES_DIR = path.join(DATA_DIR, 'audit_frames');
 export const TMP_DIR = path.join(DATA_DIR, 'tmp');
 export const DB_FILE = path.join(DATA_DIR, 'factory-db.json');
 
 export function ensureDirectories() {
-  for (const dir of [DATA_DIR, UPLOADS_DIR, OUTPUTS_DIR, THUMBS_DIR, TMP_DIR]) {
+  for (const dir of [DATA_DIR, UPLOADS_DIR, OUTPUTS_DIR, THUMBS_DIR, AUDIT_FRAMES_DIR, TMP_DIR]) {
     if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    }
+    try {
+      fs.chmodSync(dir, 0o700);
+    } catch {
+      // Ignore if filesystem forbids chmod
     }
   }
 }
@@ -52,12 +66,44 @@ export function createDefaultAgents(): AgentProfile[] {
     {
       id: 'RADAR',
       name: 'RADAR',
-      role: 'Pesquisador de Lives e Gameplays (YouTube Data API v3)',
+      role: 'Descoberta Autônoma Multi-Conector (Archive.org, Wikimedia & YouTube)',
       description:
-        'Pesquisa lives e gameplays de GTA 6 via YouTube Data API v3, exibe metadados reais, evita duplicados e orienta sobre autorização de mídia.',
+        'Pesquisa continuamente gameplays de GTA 6 em repositórios abertos verificáveis e YouTube Data API v3, registrando licença, duração e canal sem exigir upload prévio.',
       systemInstruction:
-        'Pesquise exclusivamente via YouTube Data API v3. Nunca invente links ou metadados e nunca contorne DRM; quando não houver mídia autorizada, oriente o upload manual.',
-      model: 'youtube-data-api-v3',
+        'Descubra continuamente fontes públicas de gameplay GTA 6 / GTA VI priorizando licenças verificáveis (Creative Commons BY / CC-BY-SA / CC0 / Domínio Público). Nunca invente metadados e nunca contorne DRM.',
+      model: 'open-repos+youtube-api',
+      status: 'idle',
+      version: '1.1.0',
+      isCustom: false,
+      workingMemory: [],
+      metrics: { tasksCompleted: 0, tasksFailed: 0, avgLatencyMs: 0, lastRunAt: null },
+      stagingUpgrade: null,
+    },
+    {
+      id: 'VERIFICADOR',
+      name: 'VERIFICADOR',
+      role: 'Validador Jurídico e Documental de Licenças Abertas',
+      description:
+        'Audita metadados oficiais de licença (CC BY, CC BY-SA, CC0, Domínio Público), rejeita ND/NC ou alegações sem prova e gera registro criptográfico SHA-256.',
+      systemInstruction:
+        'Valide estritamente licenças via APIs oficiais permitidas. Rejeite ND (sem derivação), NC sem permissão, alegações informais ("No Copyright") e falhas de proveniência.',
+      model: 'deterministic-license-verifier',
+      status: 'idle',
+      version: '1.0.0',
+      isCustom: false,
+      workingMemory: [],
+      metrics: { tasksCompleted: 0, tasksFailed: 0, avgLatencyMs: 0, lastRunAt: null },
+      stagingUpgrade: null,
+    },
+    {
+      id: 'AQUISICAO',
+      name: 'AQUISICAO',
+      role: 'Conector Seguro de Download Legal de Fontes Verificadas',
+      description:
+        'Baixa automaticamente exclusivamente mídias de fontes rights_verified com licença aberta validada, verificando cota de disco, assinatura binária e ffprobe.',
+      systemInstruction:
+        'Baixe exclusivamente URLs HTTPS em hosts abertos autorizados com rights_verified e prova SHA-256 ativa. Nunca contorne DRM ou baixe streams sem licença comprovada.',
+      model: 'https-verified-connector',
       status: 'idle',
       version: '1.0.0',
       isCustom: false,
@@ -228,15 +274,42 @@ export function createDefaultAgents(): AgentProfile[] {
   ];
 }
 
+export function createDefaultAutomationState(): AutomationRuntimeState {
+  return {
+    mode: 'stopped',
+    pauseReason: null,
+    blockedReason: null,
+    consecutiveFailures: 0,
+    maxConsecutiveFailures: 3,
+    pollIntervalMs: 60000,
+    lastTickAt: null,
+    nextTickAt: null,
+    lastRadarScanAt: null,
+    lastAcquisitionAt: null,
+    lastDiscoverySummary: null,
+    activeJobId: null,
+    activeVideoId: null,
+    totalCycles: 0,
+    totalSourcesAcquired: 0,
+    totalJobsCompleted: 0,
+    totalJobsFailed: 0,
+    lastCycleSummary: null,
+    startedAt: null,
+    stoppedAt: null,
+  };
+}
+
 export function createDefaultSettings(): StudioSettings {
   return {
     maxTimestampOverlap: 0.2,
     maxTranscriptSimilarity: 0.65,
     maxSceneSimilarity: 0.85,
     defaultNarratorVoice: 'Kore',
-    subtitleFontSize: 54,
+    subtitleFontSize: 62,
     autoRunReview: true,
     autonomousPipeline24h: false,
+    targetShortDurationSec: 60,
+    productionStrategy: 'mix_inteligente',
     firebaseConfig: {
       enabled: false,
       projectId: '',
@@ -316,7 +389,12 @@ export class FactoryStorage {
               typeof found.systemInstruction === 'string'
                 ? found.systemInstruction.replace(/GTA 6 DARK FACTORY/g, 'FÁBRICA DE CORTES GTA 6 DARK')
                 : found.systemInstruction;
-            return { ...found, model: fixedModel, systemInstruction: fixedInstruction };
+            return {
+              ...found,
+              status: found.status === 'active' || found.status === 'testing' ? 'idle' : found.status,
+              model: fixedModel,
+              systemInstruction: fixedInstruction,
+            };
           }),
           ...existingAgents.filter((a) => !defaultAgents.some((d) => d.id === a.id)),
         ];
@@ -330,6 +408,23 @@ export class FactoryStorage {
                     : m.text,
               }))
             : createInitialHermesMessages();
+        const rawQueue = Array.isArray(parsed.productionQueue) ? parsed.productionQueue : [];
+        const normalizedQueue: ProductionJob[] = rawQueue.map((j) =>
+          j.status === 'analyzing' || j.status === 'rendering'
+            ? {
+                ...j,
+                status: 'queued',
+                stage: 'REENFILEIRADO_APOS_REINICIO',
+                updatedAt: new Date().toISOString(),
+              }
+            : j
+        );
+        const rawAutomation = {
+          ...createDefaultAutomationState(),
+          ...(parsed.automationState ?? {}),
+          activeJobId: null,
+          activeVideoId: null,
+        };
         return {
           videos: Array.isArray(parsed.videos) ? parsed.videos : [],
           analyses: Array.isArray(parsed.analyses) ? parsed.analyses : [],
@@ -338,10 +433,19 @@ export class FactoryStorage {
           agents: mergedAgents,
           agentLogs: Array.isArray(parsed.agentLogs) ? parsed.agentLogs : [],
           hermesMessages: migratedMessages,
+          productionQueue: normalizedQueue,
+          publicationQueue: Array.isArray(parsed.publicationQueue) ? parsed.publicationQueue : [],
+          automationState: rawAutomation,
           settings: { ...createDefaultSettings(), ...(parsed.settings ?? {}) },
         };
       } catch {
-        // Fallback to clean state if JSON is corrupted
+        // Backup corrupt DB before initializing clean state
+        try {
+          const backupCorrupt = path.join(DATA_DIR, `factory-db.corrupt.${Date.now()}.json`);
+          fs.copyFileSync(DB_FILE, backupCorrupt);
+        } catch {
+          // Ignore backup error
+        }
       }
     }
     const fresh: FactoryDatabaseState = {
@@ -352,6 +456,9 @@ export class FactoryStorage {
       agents: createDefaultAgents(),
       agentLogs: [],
       hermesMessages: createInitialHermesMessages(),
+      productionQueue: [],
+      publicationQueue: [],
+      automationState: createDefaultAutomationState(),
       settings: createDefaultSettings(),
     };
     this.persist(fresh);
@@ -364,8 +471,13 @@ export class FactoryStorage {
     }
     ensureDirectories();
     const tmpPath = `${DB_FILE}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(this.state, null, 2), 'utf8');
+    fs.writeFileSync(tmpPath, JSON.stringify(this.state, null, 2), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmpPath, DB_FILE);
+    try {
+      fs.chmodSync(DB_FILE, 0o600);
+    } catch {
+      // Ignore on unsupported filesystems
+    }
   }
 
   getState(): FactoryDatabaseState {
@@ -517,7 +629,7 @@ export class FactoryStorage {
     this.persist();
   }
 
-  // Radar Results (deduplicated by YouTube videoId)
+  // Radar Results (deduplicated by YouTube videoId, preserving audit evidence and contacted history)
   saveRadarResults(incoming: RadarResult[]): RadarResult[] {
     const existingMap = new Map<string, RadarResult>();
     for (const prev of this.state.radarResults) {
@@ -531,12 +643,17 @@ export class FactoryStorage {
           ...r,
           rightsAuditStatus: prev.rightsAuditStatus ?? 'pending_review',
           contactRecord: prev.contactRecord ?? null,
+          auditEvidence: prev.auditEvidence ?? [],
+          acquisitionStatus: prev.acquisitionStatus ?? r.acquisitionStatus,
+          acquiredVideoId: prev.acquiredVideoId ?? r.acquiredVideoId,
+          acquisitionError: prev.acquisitionError ?? r.acquisitionError,
         });
       } else {
         byId.set(r.id, {
           ...r,
           rightsAuditStatus: r.rightsAuditStatus ?? 'pending_review',
           contactRecord: r.contactRecord ?? null,
+          auditEvidence: r.auditEvidence ?? [],
         });
       }
     }
@@ -545,9 +662,42 @@ export class FactoryStorage {
         byId.set(prev.id, prev);
       }
     }
-    this.state.radarResults = Array.from(byId.values()).slice(0, 30);
+    const all = Array.from(byId.values());
+    // Never evict sources that have been audited, contacted, or explicitly decided
+    const preserved = all.filter(
+      (r) =>
+        (r.rightsAuditStatus && r.rightsAuditStatus !== 'pending_review') ||
+        Boolean(r.contactRecord) ||
+        (r.auditEvidence && r.auditEvidence.length > 0)
+    );
+    const pendingOnly = all
+      .filter((r) => !preserved.includes(r))
+      .slice(0, 60);
+    this.state.radarResults = [...preserved.slice(0, 200), ...pendingOnly];
     this.persist();
     return incoming;
+  }
+
+  findRecentContactForChannelOrRecipient(channelTitle: string, recipient: string): ContactRecord | null {
+    const normChannel = channelTitle.trim().toLowerCase();
+    const normRecipient = recipient.trim().toLowerCase();
+    const now = Date.now();
+    for (const item of this.state.radarResults) {
+      const c = item.contactRecord;
+      if (!c || !c.sentAt) continue;
+      const isSent = c.status === 'sent';
+      const isActiveReservation = c.reservationState === 'reserved';
+      if (!isSent && !isActiveReservation) continue;
+      const ageHours = (now - new Date(c.sentAt).getTime()) / (1000 * 60 * 60);
+      if (ageHours >= 24) continue;
+      if (
+        item.channelTitle.trim().toLowerCase() === normChannel ||
+        c.recipient.trim().toLowerCase() === normRecipient
+      ) {
+        return c;
+      }
+    }
+    return null;
   }
 
   getRadarSource(id: string): RadarResult | undefined {
@@ -610,6 +760,18 @@ export class FactoryStorage {
     return this.state.settings;
   }
 
+  getMaxStorageBytes(): number {
+    const fromSettings = this.state.settings.maxStorageBytes;
+    if (typeof fromSettings === 'number' && Number.isFinite(fromSettings) && fromSettings >= 1024 * 1024) {
+      return fromSettings;
+    }
+    const fromEnv = Number(process.env.MAX_STORAGE_BYTES);
+    if (Number.isFinite(fromEnv) && fromEnv >= 1024 * 1024) {
+      return fromEnv;
+    }
+    return 2 * 1024 * 1024 * 1024; // 2 GiB
+  }
+
   getDiskUsageBytes(): number {
     let total = 0;
     for (const dir of [UPLOADS_DIR, OUTPUTS_DIR, THUMBS_DIR]) {
@@ -620,6 +782,115 @@ export class FactoryStorage {
       }
     }
     return total;
+  }
+
+  // Automation State
+  getAutomationState(): AutomationRuntimeState {
+    return this.state.automationState;
+  }
+
+  updateAutomationState(patch: Partial<AutomationRuntimeState>): AutomationRuntimeState {
+    this.state.automationState = {
+      ...this.state.automationState,
+      ...patch,
+    };
+    this.persist();
+    return this.state.automationState;
+  }
+
+  // Production Queue
+  getProductionQueue(): ProductionJob[] {
+    return this.state.productionQueue;
+  }
+
+  getProductionJob(jobId: string): ProductionJob | undefined {
+    return this.state.productionQueue.find((j) => j.id === jobId);
+  }
+
+  upsertProductionJob(job: ProductionJob): ProductionJob {
+    const idx = this.state.productionQueue.findIndex((j) => j.id === job.id);
+    if (idx >= 0) {
+      this.state.productionQueue[idx] = job;
+    } else {
+      this.state.productionQueue.unshift(job);
+    }
+    this.state.productionQueue = this.state.productionQueue.slice(0, 120);
+    this.persist();
+    return job;
+  }
+
+  updateProductionJob(jobId: string, patch: Partial<ProductionJob>): ProductionJob | null {
+    const idx = this.state.productionQueue.findIndex((j) => j.id === jobId);
+    if (idx === -1) return null;
+    this.state.productionQueue[idx] = {
+      ...this.state.productionQueue[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.persist();
+    return this.state.productionQueue[idx];
+  }
+
+  deleteProductionJob(jobId: string): boolean {
+    const before = this.state.productionQueue.length;
+    this.state.productionQueue = this.state.productionQueue.filter((j) => j.id !== jobId);
+    if (this.state.productionQueue.length !== before) {
+      this.persist();
+      return true;
+    }
+    return false;
+  }
+
+  // YouTube Shorts Publication Queue
+  getPublicationQueue(): PublicationQueueItem[] {
+    return this.state.publicationQueue;
+  }
+
+  getPublicationItem(id: string): PublicationQueueItem | undefined {
+    return this.state.publicationQueue.find((p) => p.id === id);
+  }
+
+  getPublicationByCutId(cutId: string): PublicationQueueItem | undefined {
+    return this.state.publicationQueue.find((p) => p.cutId === cutId);
+  }
+
+  upsertPublicationItem(item: PublicationQueueItem): PublicationQueueItem {
+    const idx = this.state.publicationQueue.findIndex(
+      (p) => p.id === item.id || p.cutId === item.cutId
+    );
+    if (idx >= 0) {
+      this.state.publicationQueue[idx] = item;
+    } else {
+      this.state.publicationQueue.unshift(item);
+    }
+    this.state.publicationQueue = this.state.publicationQueue.slice(0, 200);
+    this.persist();
+    return item;
+  }
+
+  updatePublicationItem(
+    id: string,
+    patch: Partial<PublicationQueueItem>
+  ): PublicationQueueItem | null {
+    const idx = this.state.publicationQueue.findIndex((p) => p.id === id);
+    if (idx === -1) return null;
+    this.state.publicationQueue[idx] = {
+      ...this.state.publicationQueue[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.persist();
+    return this.state.publicationQueue[idx];
+  }
+
+  deletePublicationByCutId(cutId: string): boolean {
+    const before = this.state.publicationQueue.length;
+    this.state.publicationQueue = this.state.publicationQueue.filter((p) => p.cutId !== cutId);
+    if (this.state.publicationQueue.length !== before) {
+      this.persist();
+      return true;
+    }
+    return false;
   }
 }
 

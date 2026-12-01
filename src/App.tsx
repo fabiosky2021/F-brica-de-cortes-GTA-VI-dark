@@ -2,24 +2,35 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   Bot,
+  Eye,
+  EyeOff,
   Film,
   History,
   LayoutDashboard,
+  Lock,
+  LogOut,
   Menu,
   MessageSquare,
   Scissors,
   Settings,
+  ShieldCheck,
   UploadCloud,
   X,
 } from 'lucide-react';
 import {
   analyzeVideo,
+  fetchAuthStatus,
   fetchState,
+  loginAdminPasscode,
+  logoutAdmin,
   proposeAgentUpgrade,
+  registerUnauthorizedHandler,
   runVideoPipeline,
+  setupAdminPasscode,
 } from './api';
 import { AgentsCenter } from './components/AgentsCenter';
 import { AnalysisCenter } from './components/AnalysisCenter';
+import { ComplianceAuditPanel } from './components/ComplianceAuditPanel';
 import { CutEditor } from './components/CutEditor';
 import { HermesStudio } from './components/HermesStudio';
 import { OverviewPanel } from './components/OverviewPanel';
@@ -39,6 +50,7 @@ const NAV_ITEMS: Array<{
   icon: typeof LayoutDashboard;
 }> = [
   { id: 'dashboard', label: 'Painel principal', icon: LayoutDashboard },
+  { id: 'compliance', label: 'Auditoria de conformidade', icon: ShieldCheck },
   { id: 'hermes', label: 'Chat Hermes', icon: MessageSquare },
   { id: 'agents', label: 'Central de agentes', icon: Bot },
   { id: 'upload', label: 'Upload de vídeos', icon: UploadCloud },
@@ -59,13 +71,24 @@ export default function App() {
   const [globalNotice, setGlobalNotice] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [envPasscodeConfigured, setEnvPasscodeConfigured] = useState(false);
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [confirmPasscodeInput, setConfirmPasscodeInput] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
   const loadState = useCallback(async () => {
     try {
       const res = await fetchState();
-      setDb(res.db);
-      setDiagnostics(res.diagnostics);
-      setSelectedVideoId((prev) => prev ?? res.db.videos[0]?.id ?? null);
-      setSelectedCutId((prev) => prev ?? res.db.cuts[0]?.id ?? null);
+      const safeDb = res?.db ?? { videos: [], cuts: [] };
+      setDb(safeDb as FactoryDatabaseState);
+      setDiagnostics(res?.diagnostics ?? null);
+      setSelectedVideoId((prev) => prev ?? safeDb.videos?.[0]?.id ?? null);
+      setSelectedCutId((prev) => prev ?? safeDb.cuts?.[0]?.id ?? null);
     } catch (err) {
       setGlobalError(
         err instanceof Error ? err.message : 'Falha ao conectar com o servidor.'
@@ -73,9 +96,89 @@ export default function App() {
     }
   }, []);
 
-  useEffect(() => {
-    loadState();
+  const checkSession = useCallback(async () => {
+    setAuthChecking(true);
+    try {
+      const status = await fetchAuthStatus();
+      setAuthenticated(status.authenticated);
+      setNeedsSetup(status.needsSetup);
+      setEnvPasscodeConfigured(status.envPasscodeConfigured);
+      if (status.authenticated) {
+        await loadState();
+      }
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Falha ao verificar status de autenticação.'
+      );
+    } finally {
+      setAuthChecking(false);
+    }
   }, [loadState]);
+
+  useEffect(() => {
+    registerUnauthorizedHandler(() => {
+      setAuthenticated(false);
+      setDb(null);
+      setAuthError('Sessão administrativa expirada ou encerrada. Faça login novamente.');
+    });
+    checkSession();
+  }, [checkSession]);
+
+  useEffect(() => {
+    if (!authenticated || db?.automationState?.mode !== 'running') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void loadState();
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [authenticated, db?.automationState?.mode, loadState]);
+
+  async function handleAuthSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError(null);
+    if (needsSetup) {
+      if (passcodeInput.length < 8) {
+        setAuthError('A senha administrativa deve conter pelo menos 8 caracteres.');
+        return;
+      }
+      if (passcodeInput !== confirmPasscodeInput) {
+        setAuthError('As senhas digitadas não conferem.');
+        return;
+      }
+    } else if (!passcodeInput) {
+      setAuthError('Informe a senha administrativa.');
+      return;
+    }
+
+    setAuthSubmitting(true);
+    try {
+      if (needsSetup) {
+        await setupAdminPasscode(passcodeInput);
+      } else {
+        await loginAdminPasscode(passcodeInput);
+      }
+      setPasscodeInput('');
+      setConfirmPasscodeInput('');
+      setShowPasscode(false);
+      setNeedsSetup(false);
+      setAuthenticated(true);
+      await loadState();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Falha na autenticação.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  }
+
+  async function handleLogout() {
+    await logoutAdmin();
+    setAuthenticated(false);
+    setDb(null);
+    setGlobalNotice(null);
+    setGlobalError(null);
+    await checkSession();
+  }
 
   async function handleAnalyzeVideo(videoId: string) {
     setBusyVideoId(videoId);
@@ -180,6 +283,133 @@ export default function App() {
 
   const currentNav = NAV_ITEMS.find((n) => n.id === view) ?? NAV_ITEMS[0];
 
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-[#090B0F] text-[#E6EDF3] flex items-center justify-center p-6">
+        <div className="text-sm font-mono text-slate-400">
+          Verificando sessão administrativa segura...
+        </div>
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <div className="min-h-screen bg-[#090B0F] text-[#E6EDF3] flex items-center justify-center p-4">
+        <div className="w-full max-w-md border border-white/10 rounded-xl bg-[#0D1017] p-6 space-y-6 shadow-2xl">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-lg overflow-hidden border border-white/15 shrink-0 bg-[#090B0F]">
+              <img
+                src="/src/assets/images/hermes_studio_emblem_1795747133596.jpg"
+                alt="FÁBRICA DE CORTES GTA 6 DARK"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            </div>
+            <div>
+              <h1 className="font-display font-semibold text-sm text-white tracking-tight">
+                FÁBRICA DE CORTES GTA 6 DARK
+              </h1>
+              <p className="text-xs text-slate-400">
+                {needsSetup
+                  ? 'Configuração Inicial do Administrador'
+                  : 'Acesso Administrativo Protegido'}
+              </p>
+            </div>
+          </div>
+
+          <div className="p-3 rounded-lg border border-cyan-500/25 bg-cyan-950/20 text-xs text-cyan-200 flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              {needsSetup
+                ? 'Defina a senha administrativa inicial para proteger APIs, agentes, uploads e envios SMTP. Você também pode definir ADMIN_PASSCODE em Settings > Secrets antes de publicar.'
+                : 'Informe a senha administrativa para acessar o estúdio multiagente, Radar e mídia do servidor.'}
+            </p>
+          </div>
+
+          <form onSubmit={handleAuthSubmit} className="space-y-4">
+            <label className="block space-y-1.5">
+              <span className="text-xs text-slate-300 font-medium">
+                {needsSetup ? 'Nova senha administrativa (mín. 8 caracteres)' : 'Senha administrativa'}
+              </span>
+              <div className="relative">
+                <input
+                  type={showPasscode ? 'text' : 'password'}
+                  autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                  value={passcodeInput}
+                  onChange={(e) => setPasscodeInput(e.target.value)}
+                  placeholder="Digite a senha de acesso..."
+                  className="w-full h-10 pl-3 pr-10 rounded-lg bg-[#090B0F] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPasscode((prev) => !prev)}
+                  aria-label={showPasscode ? 'Ocultar senha' : 'Mostrar senha'}
+                  title={showPasscode ? 'Ocultar senha' : 'Mostrar senha'}
+                  className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-white cursor-pointer"
+                >
+                  {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </label>
+
+            {needsSetup && (
+              <label className="block space-y-1.5">
+                <span className="text-xs text-slate-300 font-medium">Confirmar senha</span>
+                <div className="relative">
+                  <input
+                    type={showPasscode ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={confirmPasscodeInput}
+                    onChange={(e) => setConfirmPasscodeInput(e.target.value)}
+                    placeholder="Repita a senha administrativa..."
+                    className="w-full h-10 pl-3 pr-10 rounded-lg bg-[#090B0F] border border-white/15 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPasscode((prev) => !prev)}
+                    aria-label={showPasscode ? 'Ocultar senha' : 'Mostrar senha'}
+                    title={showPasscode ? 'Ocultar senha' : 'Mostrar senha'}
+                    className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </label>
+            )}
+
+            {authError && (
+              <div className="p-3 rounded-lg border border-rose-500/35 bg-rose-950/35 text-xs text-rose-200">
+                {authError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={authSubmitting}
+              className="w-full h-10 rounded-lg bg-cyan-500 text-slate-950 font-semibold text-sm hover:bg-cyan-400 disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Lock className="w-4 h-4" />
+              <span>
+                {authSubmitting
+                  ? 'Validando...'
+                  : needsSetup
+                    ? 'Configurar senha e entrar'
+                    : 'Entrar no estúdio'}
+              </span>
+            </button>
+          </form>
+
+          {!envPasscodeConfigured && !needsSetup && (
+            <p className="text-[11px] text-slate-500 text-center">
+              Defina <code className="text-slate-400">ADMIN_PASSCODE</code> em Settings &gt; Secrets para gerenciar a senha via variáveis de ambiente.
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#090B0F] text-[#E6EDF3] flex">
       {/* Desktop Sidebar */}
@@ -220,13 +450,23 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-white/10 text-xs text-slate-400 space-y-1">
-          <p className="font-mono text-slate-300">
-            FFmpeg {diagnostics?.ffmpegAvailable ? 'Pronto' : 'Ausente'}
-          </p>
-          <p className="font-mono text-slate-500">
-            {db ? `${db.videos.length} vídeos · ${db.cuts.length} cortes` : 'Carregando...'}
-          </p>
+        <div className="p-4 border-t border-white/10 text-xs text-slate-400 space-y-2">
+          <div className="space-y-1">
+            <p className="font-mono text-slate-300">
+              FFmpeg {diagnostics?.ffmpegAvailable ? 'Pronto' : 'Ausente'}
+            </p>
+            <p className="font-mono text-slate-500">
+              {db ? `${db.videos.length} vídeos · ${db.cuts.length} cortes` : 'Carregando...'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg border border-white/10 text-xs text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Encerrar sessão</span>
+          </button>
         </div>
       </aside>
 
@@ -351,6 +591,7 @@ export default function App() {
                   db={db}
                   diagnostics={diagnostics}
                   onNavigate={navigateTo}
+                  onDatabaseUpdate={(nextDb) => setDb(nextDb)}
                   onSelectVideoForAnalysis={(id) => {
                     setSelectedVideoId(id);
                     navigateTo('analysis');
@@ -361,6 +602,14 @@ export default function App() {
                   }}
                   onRunPipeline={(id) => handleRunPipeline(id, false)}
                   busyVideoId={busyVideoId}
+                />
+              )}
+
+              {view === 'compliance' && (
+                <ComplianceAuditPanel
+                  db={db}
+                  onNavigate={navigateTo}
+                  onDatabaseRefresh={loadState}
                 />
               )}
 
@@ -422,7 +671,9 @@ export default function App() {
               {view === 'history' && (
                 <ProductionHistory
                   db={db}
+                  diagnostics={diagnostics}
                   onDatabaseRefresh={loadState}
+                  onDatabaseUpdate={(nextDb) => setDb(nextDb)}
                   onOpenInEditor={(cutId) => {
                     setSelectedCutId(cutId);
                     navigateTo('editor');

@@ -1,4 +1,25 @@
-import { ArrowRight, CheckCircle2, Film, Play, ShieldCheck, UploadCloud, Users } from 'lucide-react';
+import { useState } from 'react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  Cpu,
+  Film,
+  Loader2,
+  Pause,
+  Play,
+  RotateCw,
+  ShieldCheck,
+  Square,
+  UploadCloud,
+  Users,
+} from 'lucide-react';
+import {
+  pauseFactoryAutomation,
+  resumeFactoryAutomation,
+  runFactoryTick,
+  startFactoryAutomation,
+  stopFactoryAutomation,
+} from '../api';
 import type {
   CutRecord,
   DashboardView,
@@ -11,6 +32,7 @@ interface OverviewPanelProps {
   db: FactoryDatabaseState;
   diagnostics: SystemDiagnostics | null;
   onNavigate: (view: DashboardView) => void;
+  onDatabaseUpdate: (db: FactoryDatabaseState) => void;
   onSelectVideoForAnalysis: (videoId: string) => void;
   onSelectCutForEditor: (cutId: string) => void;
   onRunPipeline: (videoId: string) => void;
@@ -21,15 +43,57 @@ export function OverviewPanel({
   db,
   diagnostics,
   onNavigate,
+  onDatabaseUpdate,
   onSelectVideoForAnalysis,
   onSelectCutForEditor,
   onRunPipeline,
   busyVideoId,
 }: OverviewPanelProps) {
+  const [autoBusy, setAutoBusy] = useState<string | null>(null);
+  const [autoError, setAutoError] = useState<string | null>(null);
+
   const approvedCount = db.cuts.filter((c) => c.status === 'approved').length;
   const reviewCount = db.cuts.filter((c) => c.status === 'review').length;
   const rejectedCount = db.cuts.filter((c) => c.status === 'rejected').length;
   const latestVideo = db.videos[0] ?? null;
+
+  const autoState = db.automationState;
+  const prodQueue = db.productionQueue ?? [];
+  const pubQueue = db.publicationQueue ?? [];
+  const queuedJobsCount = prodQueue.filter(
+    (j) => j.status === 'queued' || j.status === 'analyzing' || j.status === 'rendering'
+  ).length;
+  const readyToPublishCount = pubQueue.filter((p) => p.status === 'ready_to_publish').length;
+  const awaitingApprovalPubCount = pubQueue.filter((p) => p.status === 'awaiting_approval').length;
+
+  async function handleFactoryAction(
+    action: 'start' | 'pause' | 'resume' | 'stop' | 'tick'
+  ) {
+    setAutoBusy(action);
+    setAutoError(null);
+    try {
+      if (action === 'start') {
+        const res = await startFactoryAutomation({ runImmediateTick: true });
+        onDatabaseUpdate(res.db);
+      } else if (action === 'pause') {
+        const res = await pauseFactoryAutomation('Pausada pelo operador no painel principal.');
+        onDatabaseUpdate(res.db);
+      } else if (action === 'resume') {
+        const res = await resumeFactoryAutomation({ runImmediateTick: true });
+        onDatabaseUpdate(res.db);
+      } else if (action === 'stop') {
+        const res = await stopFactoryAutomation('Parada total acionada no painel principal.');
+        onDatabaseUpdate(res.db);
+      } else {
+        const res = await runFactoryTick(false);
+        onDatabaseUpdate(res.db);
+      }
+    } catch (err) {
+      setAutoError(err instanceof Error ? err.message : 'Falha no controle da fábrica autônoma.');
+    } finally {
+      setAutoBusy(null);
+    }
+  }
 
   return (
     <div className="space-y-8">
@@ -39,15 +103,16 @@ export function OverviewPanel({
           <div className="p-6 md:p-8 flex flex-col justify-between gap-6">
             <div className="space-y-3">
               <p className="text-xs font-mono text-cyan-400 tracking-wider">
-                Estúdio Multimodal de Produção Vertical
+                Estúdio Multimodal · MODO MIX INTELIGENTE · Shorts 9:16 (60s)
               </p>
               <h2 className="text-2xl md:text-3xl font-semibold tracking-tight text-white">
-                Linha de produção autônoma para cortes 9:16 de gameplay
+                Linha de produção autônoma para Shorts de GTA VI
               </h2>
               <p className="text-sm text-slate-300 leading-relaxed max-w-xl">
-                Envie um vídeo de gameplay autorizado para que a equipe de 9 agentes analise cenas e
-                diálogos reais via Gemini, execute cortes verticais em FFmpeg sem desfoque
-                artificial, sincronize legendas em PT-BR e valide duplicações antes da aprovação.
+                Descoberta autônoma de fontes públicas (Archive.org, Wikimedia e YouTube), verificação
+                de licença aberta, download legal automático e pipeline de {db.agents.length} agentes
+                para cortar gameplays puras em Shorts 9:16 com legendas PT-BR grandes sincronizadas e
+                fila controlada de publicação.
               </p>
             </div>
 
@@ -58,7 +123,7 @@ export function OverviewPanel({
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-cyan-500 text-slate-950 font-semibold text-sm hover:bg-cyan-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <UploadCloud className="w-4 h-4" />
-                <span>Enviar gameplay</span>
+                <span>Radar, Fontes & Mídia</span>
               </button>
               <button
                 type="button"
@@ -90,15 +155,165 @@ export function OverviewPanel({
         </div>
       </section>
 
+      {/* Autonomous 24h Control Bar */}
+      <section className="border border-white/10 rounded-xl bg-[#111620] p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Cpu className="w-4 h-4 text-cyan-400" />
+              <h3 className="text-sm font-semibold text-white">
+                Controle da Fábrica Autônoma Contínua
+              </h3>
+              <span
+                className={`px-2 py-0.5 rounded text-[11px] font-mono font-semibold border ${
+                  autoState?.mode === 'running'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : autoState?.mode === 'paused'
+                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                      : 'bg-white/5 text-slate-300 border-white/15'
+                }`}
+              >
+                {autoState?.mode === 'running'
+                  ? 'RODANDO'
+                  : autoState?.mode === 'paused'
+                    ? 'PAUSADA'
+                    : 'PARADA'}
+              </span>
+              <span className="text-[11px] font-mono text-slate-400">
+                FFmpeg slots: {diagnostics?.ffmpegConcurrency?.active ?? 0}/
+                {diagnostics?.ffmpegConcurrency?.maxConcurrent ?? 1} · SMTP automático bloqueado
+              </span>
+            </div>
+            <p className="text-xs text-slate-400">
+              {autoState?.lastCycleSummary ||
+                'Fábrica autônoma pronta. Inicie para descobrir fontes abertas, verificar licenças, adquirir vídeos legalmente e produzir Shorts 9:16.'}
+            </p>
+            {autoState?.blockedReason && (
+              <p className="text-xs text-amber-300 font-mono">
+                Bloqueio/Alerta atual: {autoState.blockedReason}
+              </p>
+            )}
+            {autoState?.pauseReason && autoState.mode !== 'running' && (
+              <p className="text-xs text-amber-300 font-mono">Motivo: {autoState.pauseReason}</p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {autoState?.mode === 'stopped' && (
+              <button
+                type="button"
+                disabled={autoBusy !== null}
+                onClick={() => handleFactoryAction('start')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-xs hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+              >
+                {autoBusy === 'start' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Play className="w-3.5 h-3.5" />
+                )}
+                <span>Iniciar fábrica</span>
+              </button>
+            )}
+
+            {autoState?.mode === 'running' && (
+              <button
+                type="button"
+                disabled={autoBusy !== null}
+                onClick={() => handleFactoryAction('pause')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500 text-slate-950 font-semibold text-xs hover:bg-amber-400 disabled:opacity-50 cursor-pointer"
+              >
+                {autoBusy === 'pause' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Pause className="w-3.5 h-3.5" />
+                )}
+                <span>Pausar</span>
+              </button>
+            )}
+
+            {autoState?.mode === 'paused' && (
+              <button
+                type="button"
+                disabled={autoBusy !== null}
+                onClick={() => handleFactoryAction('resume')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-xs hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+              >
+                {autoBusy === 'resume' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Play className="w-3.5 h-3.5" />
+                )}
+                <span>Retomar</span>
+              </button>
+            )}
+
+            {autoState?.mode !== 'stopped' && (
+              <button
+                type="button"
+                disabled={autoBusy !== null}
+                onClick={() => handleFactoryAction('stop')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-500/35 bg-rose-950/25 text-rose-200 font-medium text-xs hover:bg-rose-950/45 disabled:opacity-50 cursor-pointer"
+              >
+                <Square className="w-3.5 h-3.5" />
+                <span>Parar</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={autoBusy !== null}
+              onClick={() => handleFactoryAction('tick')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 bg-white/5 text-slate-200 font-medium text-xs hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+            >
+              {autoBusy === 'tick' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RotateCw className="w-3.5 h-3.5" />
+              )}
+              <span>Executar 1 ciclo</span>
+            </button>
+          </div>
+        </div>
+
+        {autoError && (
+          <div className="p-2.5 rounded-lg border border-rose-500/30 bg-rose-950/30 text-xs text-rose-200">
+            {autoError}
+          </div>
+        )}
+
+        {/* 14-Agent Live Pipeline Strip */}
+        <div className="pt-3 border-t border-white/[0.06] grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          {db.agents.slice(0, 14).map((agent) => (
+            <div
+              key={agent.id}
+              className="px-2.5 py-2 rounded-lg border border-white/[0.08] bg-[#0B0F17] flex items-center justify-between gap-2 text-[11px] font-mono"
+            >
+              <span className="text-slate-200 truncate">{agent.name}</span>
+              <span
+                className={
+                  agent.status === 'active'
+                    ? 'text-cyan-400'
+                    : agent.status === 'error'
+                      ? 'text-rose-400'
+                      : 'text-slate-500'
+                }
+              >
+                {agent.metrics.tasksCompleted}
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
+
       {/* Real KPI Row */}
       <section className="grid grid-cols-2 lg:grid-cols-4 border border-white/10 rounded-xl bg-[#111620] divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08]">
         <div className="p-5 space-y-1">
-          <p className="text-xs text-slate-400">Vídeos enviados</p>
+          <p className="text-xs text-slate-400">Vídeos e Fila</p>
           <p className="text-2xl font-semibold font-mono tabular-nums text-white">
             {db.videos.length}
           </p>
           <p className="text-xs text-slate-500 font-mono tabular-nums">
-            {formatBytes(diagnostics?.diskUsageBytes ?? 0)} em disco
+            {queuedJobsCount} na fila · {formatBytes(diagnostics?.diskUsageBytes ?? 0)}
           </p>
         </div>
 
@@ -108,25 +323,27 @@ export function OverviewPanel({
             {db.cuts.length}
           </p>
           <p className="text-xs text-slate-500">
-            {reviewCount} aguardando revisão · {rejectedCount} bloqueados
+            {reviewCount} em revisão · {rejectedCount} bloqueados
           </p>
         </div>
 
         <div className="p-5 space-y-1">
-          <p className="text-xs text-slate-400">Aprovados para entrega</p>
+          <p className="text-xs text-slate-400">Fila YouTube Shorts</p>
           <p className="text-2xl font-semibold font-mono tabular-nums text-emerald-400">
-            {approvedCount}
+            {readyToPublishCount}
           </p>
-          <p className="text-xs text-slate-500">Verificados pelo Revisor</p>
+          <p className="text-xs text-slate-500">
+            {approvedCount} aprovados · {awaitingApprovalPubCount} pendentes
+          </p>
         </div>
 
         <div className="p-5 space-y-1">
-          <p className="text-xs text-slate-400">Agentes em operação</p>
+          <p className="text-xs text-slate-400">Agentes e Ciclos</p>
           <p className="text-2xl font-semibold font-mono tabular-nums text-cyan-400">
             {db.agents.length}
           </p>
-          <p className="text-xs text-slate-500">
-            {db.agents.filter((a) => a.stagingUpgrade).length} melhorias em staging
+          <p className="text-xs text-slate-500 font-mono tabular-nums">
+            {autoState?.totalCycles ?? 0} ciclos · {autoState?.totalJobsCompleted ?? 0} lotes
           </p>
         </div>
       </section>

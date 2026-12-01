@@ -1,6 +1,8 @@
 export type AgentId =
   | 'HERMES'
   | 'RADAR'
+  | 'VERIFICADOR'
+  | 'AQUISICAO'
   | 'CONTATO'
   | 'ANALISTA'
   | 'TRANSCRITOR'
@@ -29,6 +31,8 @@ export interface AgentStagingUpgrade {
   proposedInstruction: string;
   rationale: string;
   createdAt: string;
+  approvedAt?: string;
+  approvedBySessionId?: string;
   testResult?: {
     testedAt: string;
     scenario: string;
@@ -89,6 +93,8 @@ export interface VideoRecord {
   status: 'uploaded' | 'analyzing' | 'analyzed' | 'cutting' | 'completed' | 'error';
   errorMessage?: string;
   analysisId?: string;
+  radarSourceId?: string;
+  licenseReference?: string;
 }
 
 export interface DetectedEvent {
@@ -181,13 +187,35 @@ export type RightsAuditStatus =
   | 'permission_requested'
   | 'permission_received'
   | 'rights_verified'
-  | 'rejected';
+  | 'rejected'
+  | 'rejected_content_mismatch';
+
+export interface DocumentaryProof {
+  proofType:
+    | 'written_contract'
+    | 'signed_license'
+    | 'verified_email_thread'
+    | 'platform_dm_export'
+    | 'verified_open_license';
+  documentRef: string;
+  evidenceSha256?: string;
+  summary: string;
+  recordedBy?: string;
+  publishedBy?: string;
+  licenseUrl?: string;
+  repositoryProvider?: 'archive_org' | 'wikimedia_commons';
+  verifiedByAgent?: string;
+  verifiedByAdmin: boolean;
+  verifiedAt?: string;
+  sessionId?: string;
+  approvedByRole?: 'admin' | 'verifier_agent';
+}
 
 export interface AuditEvidence {
   id: string;
   timestamp: string;
   auditorAgent: string;
-  sourceType: 'youtube_video' | 'youtube_channel' | 'external_statement';
+  sourceType: 'youtube_video' | 'youtube_channel' | 'external_statement' | 'open_license_repository';
   recordedBy?: string;
   publishedBy?: string;
   hasRockstarCommercialRights: boolean;
@@ -195,6 +223,10 @@ export interface AuditEvidence {
   declaredLicense?: string;
   evidenceNotes: string;
   decision: RightsAuditStatus;
+  documentaryProof?: DocumentaryProof;
+  approvedBySessionId?: string;
+  revokedAt?: string;
+  revocationReason?: string;
 }
 
 export interface ContactRecord {
@@ -206,12 +238,25 @@ export interface ContactRecord {
   sentAt: string;
   message: string;
   status: 'draft' | 'sent' | 'replied_approved' | 'replied_rejected' | 'failed' | 'no_reply';
+  idempotencyKey?: string;
+  reservationState?: 'reserved' | 'committed' | 'failed';
   replyReceivedAt?: string;
   rawReplyText?: string;
   replyInterpretation?: string;
+  replyChannel?: 'email_reply' | 'youtube_studio' | 'official_dm';
+  replyReference?: string;
+  replyVerified?: boolean;
   integrationUsed?: 'official_email_draft' | 'smtp_gateway' | 'platform_inquiry_recorded';
   replyNote?: string;
 }
+
+export type RadarAcquisitionStatus =
+  | 'not_acquired'
+  | 'permission_pending'
+  | 'downloading'
+  | 'acquired'
+  | 'blocked'
+  | 'failed';
 
 export interface RadarResult {
   id: string;
@@ -224,10 +269,22 @@ export interface RadarResult {
   url: string;
   thumbnailUrl: string;
   isLive: boolean;
-  mediaAccessStatus: 'youtube_link_only_requires_authorized_upload';
+  sourceProvider?: 'archive_org' | 'wikimedia_commons' | 'youtube' | 'manual';
+  licenseUrl?: string;
+  licenseShortName?: string;
+  directMediaUrl?: string;
+  mediaFileSizeBytes?: number;
+  mediaAccessStatus:
+    | 'youtube_link_only_requires_authorized_upload'
+    | 'verified_open_license_downloadable'
+    | 'license_incompatible_requires_permission'
+    | 'rejected_content_mismatch';
   accessNotice: string;
   foundAt: string;
   rightsAuditStatus: RightsAuditStatus;
+  acquisitionStatus?: RadarAcquisitionStatus;
+  acquiredVideoId?: string;
+  acquisitionError?: string;
   contactRecord: ContactRecord | null;
   auditEvidence?: AuditEvidence[];
   commercialViabilityScore?: number;
@@ -240,9 +297,13 @@ export interface AutonomousCycleReport {
   sourcesSearched: number;
   newSourcesFound: number;
   sourcesAudited: number;
+  sourcesVerified?: number;
+  sourcesAcquired?: number;
+  enqueuedVideoIds?: string[];
   contactsDispatched: number;
   permissionsPending: number;
   verifiedReadyForProduction: number;
+  blockedReason?: string | null;
   summaryText: string;
   radarResults: RadarResult[];
 }
@@ -292,6 +353,90 @@ export interface HermesMessage {
   suggestedActions?: HermesSuggestedAction[];
 }
 
+export type ProductionStrategy = 'mix_inteligente';
+
+export type ProductionJobStatus =
+  | 'queued'
+  | 'analyzing'
+  | 'rendering'
+  | 'completed'
+  | 'failed'
+  | 'paused';
+
+export interface ProductionJob {
+  id: string;
+  videoId: string;
+  videoName: string;
+  radarSourceId: string;
+  strategy: 'MODO MIX INTELIGENTE';
+  targetDurationSec: number;
+  enableNarration: boolean;
+  status: ProductionJobStatus;
+  stage: string;
+  attempts: number;
+  maxAttempts: number;
+  lastError?: string | null;
+  retryAfter?: string | null;
+  cutIds: string[];
+  createdAt: string;
+  updatedAt: string;
+  startedAt?: string | null;
+  completedAt?: string | null;
+}
+
+export type PublicationStatus =
+  | 'awaiting_approval'
+  | 'ready_to_publish'
+  | 'rejected'
+  | 'published';
+
+export interface PublicationQueueItem {
+  id: string;
+  cutId: string;
+  videoId: string;
+  title: string;
+  description: string;
+  tags: string[];
+  platform: 'youtube_shorts';
+  strategy: 'MODO MIX INTELIGENTE';
+  status: PublicationStatus;
+  filePath: string;
+  outputUrl: string;
+  durationSec: number;
+  width: number;
+  height: number;
+  requiresOwnerAuthorization: true;
+  youtubeOAuthConfigured: boolean;
+  authorizedByOwnerAt?: string | null;
+  authorizedBySessionId?: string | null;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AutomationRuntimeState {
+  mode: 'stopped' | 'running' | 'paused';
+  pauseReason: string | null;
+  blockedReason?: string | null;
+  consecutiveFailures: number;
+  maxConsecutiveFailures: number;
+  pollIntervalMs: number;
+  lastTickAt: string | null;
+  nextTickAt: string | null;
+  lastRadarScanAt: string | null;
+  lastAcquisitionAt?: string | null;
+  lastDiscoverySummary?: string | null;
+  activeJobId: string | null;
+  activeVideoId: string | null;
+  totalCycles: number;
+  totalSourcesAcquired?: number;
+  totalJobsCompleted: number;
+  totalJobsFailed: number;
+  lastCycleSummary: string | null;
+  startedAt: string | null;
+  stoppedAt: string | null;
+}
+
 export interface StudioSettings {
   maxTimestampOverlap: number; // 0.20 = 20%
   maxTranscriptSimilarity: number; // 0.65 = 65%
@@ -300,6 +445,9 @@ export interface StudioSettings {
   subtitleFontSize: number;
   autoRunReview: boolean;
   autonomousPipeline24h: boolean;
+  targetShortDurationSec?: number;
+  productionStrategy?: ProductionStrategy;
+  maxStorageBytes?: number;
   firebaseConfig: {
     enabled: boolean;
     projectId: string;
@@ -320,6 +468,22 @@ export interface SystemDiagnostics {
   ffmpegVersion: string;
   geminiConfigured: boolean;
   youtubeConfigured: boolean;
+  connectors?: {
+    archiveOrg: boolean;
+    wikimediaCommons: boolean;
+    youtubeDataApi: boolean;
+  };
+  sessionSecretConfigured?: boolean;
+  youtubeUploadOAuth?: {
+    configured: boolean;
+    requiredScopes: string[];
+    statusDescription: string;
+  };
+  ffmpegConcurrency?: {
+    active: number;
+    queued: number;
+    maxConcurrent: number;
+  };
   availableModels?: string[];
   ttsAvailable?: boolean;
   storageDriver: 'local-json-firebase-ready';
@@ -330,11 +494,13 @@ export interface SystemDiagnostics {
     fromAddress: string | null;
     statusDescription: string;
     cooldownHours: number;
+    sendEnabled?: boolean;
   };
 }
 
 export type DashboardView =
   | 'dashboard'
+  | 'compliance'
   | 'hermes'
   | 'agents'
   | 'upload'
@@ -351,5 +517,8 @@ export interface FactoryDatabaseState {
   agents: AgentProfile[];
   agentLogs: AgentLogEntry[];
   hermesMessages: HermesMessage[];
+  productionQueue: ProductionJob[];
+  publicationQueue: PublicationQueueItem[];
+  automationState: AutomationRuntimeState;
   settings: StudioSettings;
 }
