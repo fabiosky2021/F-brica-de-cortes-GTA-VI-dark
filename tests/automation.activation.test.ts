@@ -19,8 +19,8 @@ process.env.SMTP_SEND_ENABLED = 'false';
 process.env.MAX_CONCURRENT_FFMPEG_JOBS = '1';
 process.env.RATE_LIMIT_READ_PER_MIN = '90';
 process.env.RATE_LIMIT_HEAVY_PER_MIN = '20';
-delete process.env.GEMINI_API_KEY;
-delete process.env.YOUTUBE_API_KEY;
+process.env.GEMINI_API_KEY = '';
+process.env.YOUTUBE_API_KEY = '';
 
 const serverMod = await import('../server.ts');
 const storageMod = await import('../server/storage.ts');
@@ -462,7 +462,7 @@ describe('Phase 4 Autonomous Activation & Real FFmpeg Short Pipeline Tests', () 
     assert.equal(resumeRes.status, 200);
     assert.equal(((await resumeRes.json()) as { automationState: { mode: string } }).automationState.mode, 'running');
 
-    // Manual tick with no GEMINI_API_KEY gracefully defers queued job with backoff (does not crash)
+    // Manual tick with no GEMINI_API_KEY runs deterministic MODO HEURÍSTICA LOCAL cleanly (does not crash)
     const tickRes = await fetch(`${baseUrl}/api/factory/tick`, {
       method: 'POST',
       headers: {
@@ -474,9 +474,14 @@ describe('Phase 4 Autonomous Activation & Real FFmpeg Short Pipeline Tests', () 
       body: JSON.stringify({ forceRadar: false }),
     });
     assert.equal(tickRes.status, 200);
-    const tickJson = (await tickRes.json()) as { ran: boolean; summary: string };
+    const tickJson = (await tickRes.json()) as {
+      ran: boolean;
+      processedJobStatus: string | null;
+      summary: string;
+    };
     assert.equal(tickJson.ran, true);
-    assert.ok(tickJson.summary.includes('GEMINI_API_KEY ausente'));
+    assert.equal(tickJson.processedJobStatus, 'completed');
+    assert.ok(tickJson.summary.includes('Shorts gerados'));
 
     const stopRes = await fetch(`${baseUrl}/api/factory/stop`, {
       method: 'POST',

@@ -64,21 +64,29 @@ async function main() {
       console.log('\n--- Configuração Inicial (.env local) ---');
       console.log('Pressione Enter para pular qualquer campo opcional (pode editar o .env depois).\n');
 
-      const geminiKey = (await rl.question('GEMINI_API_KEY (chave da API Gemini): ')).trim();
+      const safeAsk = async (promptText) => {
+        try {
+          return (await rl.question(promptText)).trim();
+        } catch {
+          return '';
+        }
+      };
+
+      const geminiKey = await safeAsk('GEMINI_API_KEY (chave da API Gemini): ');
       if (geminiKey) {
         envContent = setOrUpdateEnvLine(envContent, 'GEMINI_API_KEY', geminiKey);
       }
 
-      const adminPass = (
-        await rl.question('ADMIN_PASSCODE (senha de login do painel, mín. 8 caracteres; Enter = definir na tela inicial): ')
-      ).trim();
+      const adminPass = await safeAsk(
+        'ADMIN_PASSCODE (senha de login do painel, mín. 8 caracteres; Enter = definir na tela inicial): ',
+      );
       if (adminPass) {
         envContent = setOrUpdateEnvLine(envContent, 'ADMIN_PASSCODE', adminPass);
       }
 
-      const youtubeKey = (
-        await rl.question('YOUTUBE_API_KEY (opcional, para buscas do Radar no YouTube): ')
-      ).trim();
+      const youtubeKey = await safeAsk(
+        'YOUTUBE_API_KEY (opcional, para buscas do Radar no YouTube): ',
+      );
       if (youtubeKey) {
         envContent = setOrUpdateEnvLine(envContent, 'YOUTUBE_API_KEY', youtubeKey);
       }

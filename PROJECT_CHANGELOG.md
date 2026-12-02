@@ -8,3 +8,9 @@
 - **Preservação do Faturamento e Fila de Publicação:** Retenção do corte de Jet Ski (`pub-vid-43-6e6043`) e novos cortes em `awaiting_approval` por exigência de liberação comercial de IP da Rockstar/Take-Two.
 - **Instaladores Locais Multiplataforma:** Adicionados `install.sh` (Linux/macOS), `install.ps1`, `instalar.bat` (Windows) e `scripts/setup-env.mjs` para verificar Node/FFmpeg, instalar dependências, gerar `.env` com `SESSION_SECRET` automático e preparar `data/*` sem expor os scripts via HTTP.
 - **Ícone Oficial e Atalhos de Instalação:** Gerado ícone oficial do projeto (`app-icon.ico` multi-resolução para Windows, `icon-512.png`, `icon-192.png` e `favicon-32.png`), vinculado ao `index.html` e integrado aos atalhos criados por `install.ps1` (`iniciar-estudio.bat`) e `install.sh` (`iniciar-estudio.sh`).
+
+## [2026-12-01] — Correção do Instalador Automático e Resolução de Dependências
+- **Correção de Conflito `ERESOLVE` (`package.json`):** Atualizado `esbuild` de `^0.25.0` para `^0.28.0` para alinhar com `vite@8.4` (`peerOptional esbuild@"^0.27.0 || ^0.28.0"`) e `tsx`, além de restaurar `vite build && esbuild ...` no script `build` e adicionar `npm run setup`.
+- **Blindagem do Instalador Windows (`install.ps1` e `instalar.bat`):** Alterado `$ErrorActionPreference` para `Continue` (evitando aborto por warnings em stderr no PowerShell 5.1), uso direto de `npm.cmd` (evitando bloqueios de `npm.ps1`), busca automática de FFmpeg/WinGet no `PATH`, fallback automático para `--legacy-peer-deps` e fallback em CMD caso o PowerShell falhe.
+- **Correção de CSP Dev e Suíte de Testes (15/15):** Removido `'unsafe-eval'` da CSP de desenvolvimento em `server.ts` e atualizado `tests/automation.activation.test.ts` para o comportamento determinístico de `MODO HEURÍSTICA LOCAL`, zerando todas as falhas (`tsc --noEmit`, `npm run build` e 15/15 testes passando).
+

@@ -27,28 +27,35 @@ if ! command -v npm >/dev/null 2>&1; then
 fi
 echo "✓ npm $(npm -v) detectado."
 
-# 3. Verificar FFmpeg e tentar instalar se necessário
+# 3. Verificar FFmpeg e avisar/instalar se necessário
 if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
   echo "FFmpeg/FFprobe não encontrados. Tentando instalar..."
   if [[ "$OSTYPE" == "darwin"* ]] && command -v brew >/dev/null 2>&1; then
-    brew install ffmpeg
+    brew install ffmpeg || true
   elif command -v apt-get >/dev/null 2>&1; then
-    sudo apt-get update && sudo apt-get install -y ffmpeg
+    (sudo apt-get update && sudo apt-get install -y ffmpeg) || true
   elif command -v dnf >/dev/null 2>&1; then
-    sudo dnf install -y ffmpeg
+    sudo dnf install -y ffmpeg || true
   elif command -v pacman >/dev/null 2>&1; then
-    sudo pacman -S --noconfirm ffmpeg
+    sudo pacman -S --noconfirm ffmpeg || true
   else
-    echo "Erro: Instale o FFmpeg manualmente e execute este script novamente."
-    exit 1
+    echo "Aviso: Instale o FFmpeg manualmente para renderizar cortes 9:16."
   fi
 fi
-echo "✓ FFmpeg disponível: $(ffmpeg -version | head -n 1)"
+
+if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+  echo "✓ FFmpeg disponível: $(ffmpeg -version | head -n 1)"
+else
+  echo "Aviso: FFmpeg não detectado. O painel abrirá, mas renderizações 9:16 exigirão FFmpeg instalado."
+fi
 
 # 4. Instalar dependências Node
 echo ""
 echo "Instalando dependências (npm install)..."
-npm install
+if ! npm install; then
+  echo "Tentando novamente com --legacy-peer-deps..."
+  npm install --legacy-peer-deps
+fi
 
 # 5. Configurar .env e diretórios data/*
 echo ""

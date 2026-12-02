@@ -120,7 +120,7 @@ function parsePositiveIntEnv(name: string, fallback: number): number {
 export function buildContentSecurityPolicy(isProd: boolean): string {
   const scriptSrc = isProd
     ? "script-src 'self'"
-    : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
+    : "script-src 'self' 'unsafe-inline'";
   const frameAncestors = isProd
     ? "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.googleusercontent.com https://*.run.app"
     : "frame-ancestors 'self' https: http:";
