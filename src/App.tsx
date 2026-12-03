@@ -37,6 +37,7 @@ import { CutEditor } from './components/CutEditor';
 import { HermesStudio } from './components/HermesStudio';
 import { OverviewPanel } from './components/OverviewPanel';
 import { ProductionHistory } from './components/ProductionHistory';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsPanel } from './components/SettingsPanel';
 import { UploadPanel } from './components/UploadPanel';
 import { VoiceStudioPanel } from './components/VoiceStudioPanel';
@@ -465,6 +466,7 @@ export default function App() {
               {db ? `${db.videos.length} vídeos · ${db.cuts.length} cortes` : 'Carregando...'}
             </p>
           </div>
+          <PWAInstallButton />
           <button
             type="button"
             onClick={handleLogout}
@@ -517,6 +519,17 @@ export default function App() {
                 );
               })}
             </nav>
+            <div className="p-3 border-t border-white/10 space-y-2">
+              <PWAInstallButton />
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-xs text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Encerrar sessão</span>
+              </button>
+            </div>
           </aside>
         </div>
       )}
@@ -539,23 +552,26 @@ export default function App() {
             </h1>
           </div>
 
-          <button
-            type="button"
-            onClick={() => navigateTo(view === 'upload' ? 'hermes' : 'upload')}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-cyan-500 text-slate-950 font-semibold text-xs hover:bg-cyan-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {view === 'upload' ? (
-              <>
-                <MessageSquare className="w-3.5 h-3.5" />
-                <span>Estúdio Hermes</span>
-              </>
-            ) : (
-              <>
-                <Film className="w-3.5 h-3.5" />
-                <span>Enviar vídeo</span>
-              </>
-            )}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton compact />
+            <button
+              type="button"
+              onClick={() => navigateTo(view === 'upload' ? 'hermes' : 'upload')}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-cyan-500 text-slate-950 font-semibold text-xs hover:bg-cyan-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {view === 'upload' ? (
+                <>
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Estúdio Hermes</span>
+                </>
+              ) : (
+                <>
+                  <Film className="w-3.5 h-3.5" />
+                  <span>Enviar vídeo</span>
+                </>
+              )}
+            </button>
+          </div>
         </header>
 
         {/* Main Viewport */}
@@ -706,6 +722,7 @@ export default function App() {
           )}
         </main>
       </div>
+      <OfflineIndicator />
     </div>
   );
 }

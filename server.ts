@@ -214,8 +214,11 @@ export function isBlockedInternalRequest(rawUrl: string): boolean {
     '/install.sh',
     '/install.ps1',
     '/instalar.bat',
+    '/atualizar.sh',
+    '/atualizar.bat',
     '/iniciar-estudio.sh',
     '/iniciar-estudio.bat',
+    '/contexto.md',
   ]);
   if (blockedExactFiles.has(lowerPath)) {
     return true;

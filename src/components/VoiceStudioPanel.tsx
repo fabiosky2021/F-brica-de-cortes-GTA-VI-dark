@@ -13,7 +13,7 @@ export function VoiceStudioPanel({ db }: VoiceStudioPanelProps) {
   const [selectedEngine, setSelectedEngine] = useState('Gemini TTS Pro');
   const [speaking, setSpeaking] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const voicesList = [
     { name: 'Kore (Gemini Neural HD)', gender: 'Feminino', style: 'Narrativa Épica / Jogos' },
@@ -25,8 +25,9 @@ export function VoiceStudioPanel({ db }: VoiceStudioPanelProps) {
 
   function handleSynthesize() {
     if (!textInput.trim()) return;
+    setErrorMsg(null);
     if (!('speechSynthesis' in window)) {
-      alert('Síntese de voz não suportada neste navegador.');
+      setErrorMsg('Síntese de voz não suportada neste navegador.');
       return;
     }
     window.speechSynthesis.cancel();
@@ -65,6 +66,12 @@ export function VoiceStudioPanel({ db }: VoiceStudioPanelProps) {
           Gere vozes ultra-humanizadas e cinematográficas para seus Shorts de GTA 6 sem travamentos e com suporte a múltiplas engines neurais.
         </p>
       </div>
+
+      {errorMsg && (
+        <div className="p-3 rounded-lg border border-rose-500/35 bg-rose-950/35 text-xs text-rose-200">
+          {errorMsg}
+        </div>
+      )}
 
       <div className="grid md:grid-cols-3 gap-6">
         <div className="md:col-span-2 space-y-4">
