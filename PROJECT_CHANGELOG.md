@@ -14,3 +14,7 @@
 - **Blindagem do Instalador Windows (`install.ps1` e `instalar.bat`):** Alterado `$ErrorActionPreference` para `Continue` (evitando aborto por warnings em stderr no PowerShell 5.1), uso direto de `npm.cmd` (evitando bloqueios de `npm.ps1`), busca automática de FFmpeg/WinGet no `PATH`, fallback automático para `--legacy-peer-deps` e fallback em CMD caso o PowerShell falhe.
 - **Correção de CSP Dev e Suíte de Testes (15/15):** Removido `'unsafe-eval'` da CSP de desenvolvimento em `server.ts` e atualizado `tests/automation.activation.test.ts` para o comportamento determinístico de `MODO HEURÍSTICA LOCAL`, zerando todas as falhas (`tsc --noEmit`, `npm run build` e 15/15 testes passando).
 
+## [2026-12-02] — Memória `CONTEXTO.MD` e VoiceStudio Pro
+- **Criação do `CONTEXTO.MD`:** Arquivo de memória permanente integrado ao Hermes para diretrizes de tradução de lives (incluindo vozes femininas e masculinas), adaptação cultural e autonomia completa.
+- **VoiceStudio Pro:** Módulo avançado de locução neural e clonagem de voz com suporte a múltiplos provedores (Gemini, Groq, ElevenLabs, NVIDIA NIM).
+

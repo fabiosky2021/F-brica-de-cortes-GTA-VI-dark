@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Download,
@@ -8,9 +8,12 @@ import {
   Loader2,
   Mic,
   Radar,
+  Scissors,
   Send,
+  Sparkles,
   Square,
   Trash2,
+  Volume2,
   X,
 } from 'lucide-react';
 import { clearHermesHistory, sendHermesChat, transcribeVoiceAudio } from '../api';
@@ -79,11 +82,37 @@ export function HermesStudio({
   const [isTranscribingMic, setIsTranscribingMic] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showCutsGalleryModal, setShowCutsGalleryModal] = useState(false);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [db.hermesMessages, isSending]);
+
+  function speakText(msgId: string, text: string) {
+    if (!('speechSynthesis' in window)) {
+      setErrorMsg('Síntese de voz não suportada neste navegador.');
+      return;
+    }
+    window.speechSynthesis.cancel();
+    if (speakingMsgId === msgId) {
+      setSpeakingMsgId(null);
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'pt-BR';
+    utterance.rate = 1.0;
+    utterance.onend = () => setSpeakingMsgId(null);
+    utterance.onerror = () => setSpeakingMsgId(null);
+    setSpeakingMsgId(msgId);
+    window.speechSynthesis.speak(utterance);
+  }
 
   function handleImageSelect(file: File | null) {
     if (!file) return;
@@ -204,23 +233,58 @@ export function HermesStudio({
               Estúdio Criativo Hermes
             </h2>
             <p className="text-xs text-slate-400 truncate">
-              Entrada por texto, microfone e análise visual avançada de frames
+              Diretor de Produção · Resposta em voz, chat multimodal e galeria de cortes
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={handleClear}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 text-xs text-slate-300 hover:bg-white/10 whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-          <span>Nova sessão</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowCutsGalleryModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-500/30 bg-cyan-950/30 text-xs text-cyan-200 hover:bg-cyan-950/50 cursor-pointer"
+          >
+            <Scissors className="w-3.5 h-3.5" />
+            <span>Galeria de Cortes ({db.cuts.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleClear}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 text-xs text-slate-300 hover:bg-white/10 cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Nova sessão</span>
+          </button>
+        </div>
       </div>
 
       {/* Messages Feed */}
       <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        {db.hermesMessages.length === 0 && (
+          <div className="rounded-xl border border-cyan-500/35 bg-[#161C28]/90 p-5 space-y-3 text-slate-200 max-w-2xl mx-auto shadow-lg">
+            <div className="flex items-center gap-2 text-cyan-400 font-semibold text-sm">
+              <Sparkles className="w-4 h-4" />
+              <span>Olá! Sou o Hermes, Diretor de Produção do Estúdio GTA 6 Dark</span>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Estou aqui para tirar dúvidas, coordenar a equipe de 14 agentes autônomos, gerenciar a varredura do Radar e supervisionar a criação dos seus Shorts verticais 9:16 (até 60s) com legendas sincronizadas PT-BR. Como posso ajudar na sua produção hoje?
+            </p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              {QUICK_SUGGESTIONS.slice(0, 4).map((qs) => (
+                <button
+                  key={qs.id}
+                  type="button"
+                  onClick={() => submitPrompt(qs.prompt)}
+                  className="px-3 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-xs font-medium text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                >
+                  {qs.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {db.hermesMessages.map((msg: HermesMessage) => (
           <div
             key={msg.id}
@@ -234,9 +298,25 @@ export function HermesStudio({
               }`}
             >
               <div className="flex items-center justify-between gap-6 text-[11px] font-mono text-slate-400">
-                <span className={msg.role === 'hermes' ? 'text-cyan-400 font-medium' : ''}>
-                  {msg.role === 'hermes' ? 'HERMES · Diretor de Produção' : 'Operador'}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className={msg.role === 'hermes' ? 'text-cyan-400 font-medium' : ''}>
+                    {msg.role === 'hermes' ? 'HERMES · Diretor de Produção' : 'Operador'}
+                  </span>
+                  {msg.role === 'hermes' && (
+                    <button
+                      type="button"
+                      onClick={() => speakText(msg.id, msg.text)}
+                      title={speakingMsgId === msg.id ? 'Parar voz' : 'Ouvir resposta em voz'}
+                      className={`p-1 rounded border transition-colors cursor-pointer ${
+                        speakingMsgId === msg.id
+                          ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                          : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
                 <span className="tabular-nums">
                   {msg.inputModality} · {formatDateTime(msg.timestamp)}
                 </span>
@@ -456,6 +536,7 @@ export function HermesStudio({
             <span>Hermes processando entrada multimodal...</span>
           </div>
         )}
+        <div ref={messagesEndRef} />
       </div>
 
       {/* Multimodal Studio Composer */}
@@ -591,6 +672,96 @@ export function HermesStudio({
           ))}
         </div>
       </div>
+
+      {/* Cuts Gallery Quick Modal */}
+      {showCutsGalleryModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#111620] border border-white/15 rounded-xl max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="p-4 border-b border-white/10 bg-[#0E131B] flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Scissors className="w-4 h-4 text-cyan-400" />
+                <h3 className="text-sm font-semibold text-white">Galeria Rápida de Cortes Produzidos</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCutsGalleryModal(false)}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1">
+              {db.cuts.length === 0 ? (
+                <div className="text-center py-12 space-y-2">
+                  <Film className="w-8 h-8 text-slate-600 mx-auto" />
+                  <p className="text-sm text-slate-400">Nenhum corte gerado ainda.</p>
+                  <p className="text-xs text-slate-500">
+                    Use o fluxo do Hermes ou envie um vídeo para produzir Shorts 9:16.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  {db.cuts.map((cut) => (
+                    <div
+                      key={cut.id}
+                      className="rounded-lg border border-white/10 bg-[#161C28] p-3 space-y-3 flex flex-col"
+                    >
+                      <div className="w-full max-w-[180px] mx-auto aspect-[9/16] rounded bg-black border border-white/10 overflow-hidden flex items-center justify-center">
+                        {cut.outputUrl ? (
+                          <video
+                            src={`${cut.outputUrl}?t=${encodeURIComponent(cut.renderedAt ?? '')}`}
+                            controls
+                            playsInline
+                            preload="metadata"
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <span className="text-[11px] text-slate-500 px-2 text-center">
+                            {cutStatusLabel(cut.status)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="space-y-1 flex-1">
+                        <p className="text-xs font-medium text-white line-clamp-2">{cut.title}</p>
+                        <p className="text-[11px] font-mono text-slate-400 tabular-nums">
+                          {cut.width}x{cut.height} · {formatTimecode(cut.durationSec)}
+                        </p>
+                        <p className="text-[11px] font-mono text-emerald-400">
+                          {cutStatusLabel(cut.status)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {cut.outputUrl && (
+                          <a
+                            href={`${cut.outputUrl}?download=1`}
+                            className="flex-1 h-8 rounded bg-cyan-500 text-slate-950 font-semibold text-xs hover:bg-cyan-400 inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Baixar</span>
+                          </a>
+                        )}
+                        {onOpenCutInEditor && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowCutsGalleryModal(false);
+                              onOpenCutInEditor(cut.id);
+                            }}
+                            className="h-8 px-3 rounded border border-white/15 text-xs text-slate-200 hover:bg-white/10 cursor-pointer"
+                          >
+                            Editor
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

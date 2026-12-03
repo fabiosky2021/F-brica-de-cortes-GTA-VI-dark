@@ -432,7 +432,7 @@ export async function renderVerticalCut(params: RenderVerticalCutParams): Promis
         '-c:v',
         'libx264',
         '-preset',
-        'fast',
+        'superfast',
         '-crf',
         '20',
         '-pix_fmt',

@@ -502,6 +502,8 @@ export type DashboardView =
   | 'dashboard'
   | 'compliance'
   | 'hermes'
+  | 'voicestudio'
+  | 'thumbnail'
   | 'agents'
   | 'upload'
   | 'analysis'

@@ -6,6 +6,7 @@ import {
   EyeOff,
   Film,
   History,
+  Image as ImageIcon,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -15,6 +16,7 @@ import {
   Settings,
   ShieldCheck,
   UploadCloud,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
@@ -37,6 +39,8 @@ import { OverviewPanel } from './components/OverviewPanel';
 import { ProductionHistory } from './components/ProductionHistory';
 import { SettingsPanel } from './components/SettingsPanel';
 import { UploadPanel } from './components/UploadPanel';
+import { VoiceStudioPanel } from './components/VoiceStudioPanel';
+import { ThumbnailGenerator } from './components/ThumbnailGenerator';
 import type {
   DashboardView,
   FactoryDatabaseState,
@@ -52,6 +56,8 @@ const NAV_ITEMS: Array<{
   { id: 'dashboard', label: 'Painel principal', icon: LayoutDashboard },
   { id: 'compliance', label: 'Auditoria de conformidade', icon: ShieldCheck },
   { id: 'hermes', label: 'Chat Hermes', icon: MessageSquare },
+  { id: 'voicestudio', label: 'VoiceStudio Pro (TTS)', icon: Volume2 },
+  { id: 'thumbnail', label: 'Gerador de Capas (Thumb)', icon: ImageIcon },
   { id: 'agents', label: 'Central de agentes', icon: Bot },
   { id: 'upload', label: 'Upload de vídeos', icon: UploadCloud },
   { id: 'analysis', label: 'Central de análise', icon: Activity },
@@ -687,6 +693,14 @@ export default function App() {
                   diagnostics={diagnostics}
                   onDatabaseUpdate={(nextDb) => setDb(nextDb)}
                 />
+              )}
+
+              {view === 'voicestudio' && (
+                <VoiceStudioPanel db={db} />
+              )}
+
+              {view === 'thumbnail' && (
+                <ThumbnailGenerator db={db} />
               )}
             </>
           )}
