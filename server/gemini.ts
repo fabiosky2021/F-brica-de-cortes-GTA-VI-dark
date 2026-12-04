@@ -142,6 +142,24 @@ export async function resolveMultimodalCandidates(): Promise<string[]> {
   return ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-2.5-flash'];
 }
 
+export async function resolveFastTextCandidates(): Promise<string[]> {
+  if (cachedModels && Date.now() - cachedModels.fetchedAt < 5 * 60 * 1000) {
+    const valid = new Set(
+      cachedModels.items
+        .filter((m) => !m.supportedActions || m.supportedActions.includes('generateContent'))
+        .map((m) => m.name)
+    );
+    const chosen = [
+      'gemini-2.5-flash',
+      'gemini-3.5-flash',
+      'gemini-3.8-flash',
+      'gemini-4-hydrogen',
+    ].filter((c) => valid.has(c));
+    if (chosen.length > 0) return chosen;
+  }
+  return ['gemini-2.5-flash', 'gemini-3.5-flash'];
+}
+
 export async function resolveMultimodalModel(): Promise<string> {
   const candidates = await resolveMultimodalCandidates();
   return candidates[0] ?? 'gemini-4-hydrogen';
@@ -198,9 +216,12 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
 
 export async function withModelFallback<T>(
   fn: (model: string) => Promise<T>,
-  timeoutMs = 55000
+  timeoutMs = 55000,
+  options?: { fastTextMode?: boolean }
 ): Promise<{ result: T; modelUsed: string }> {
-  const baseCandidates = await resolveMultimodalCandidates();
+  const baseCandidates = options?.fastTextMode
+    ? await resolveFastTextCandidates()
+    : await resolveMultimodalCandidates();
   const now = Date.now();
   const healthy = baseCandidates.filter((m) => (modelCooldownUntil.get(m) ?? 0) <= now);
   const cooled = baseCandidates.filter((m) => (modelCooldownUntil.get(m) ?? 0) > now);
@@ -548,56 +569,497 @@ INSTRUÇÕES OBRIGATÓRIAS:
   }
 }
 
+export const TEXT_TIMEOUT_MS = 25000;
+const PROVIDER_MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+export interface OpenAiCompatibleProvider {
+  name: 'groq' | 'nvidia' | 'openrouter';
+  envKey: 'GROQ_API_KEY' | 'NVIDIA_API_KEY' | 'OPENROUTER_API_KEY';
+  endpoint: string;
+  modelsEndpoint: string | null;
+  fallbackModels: string[];
+}
+
+const cachedProviderModels = new Map<string, { fetchedAt: number; models: string[] }>();
+const providerModelCooldownUntil = new Map<string, number>();
+
+export function clearAiProviderCaches(): void {
+  cachedProviderModels.clear();
+  providerModelCooldownUntil.clear();
+}
+
+export function getAiRequestTimeoutMs(): number {
+  const parsed = Number(process.env.AI_REQUEST_TIMEOUT_MS);
+  if (Number.isFinite(parsed) && parsed >= 500 && parsed <= 300000) {
+    return Math.floor(parsed);
+  }
+  return TEXT_TIMEOUT_MS;
+}
+
+function cleanOptionalApiKey(raw?: string): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || trimmed === 'undefined' || trimmed === 'null') return null;
+  if (/^MY_.*_KEY$/i.test(trimmed)) return null;
+  return trimmed;
+}
+
+export function getOpenAiCompatProviders(): Array<OpenAiCompatibleProvider & { apiKey: string }> {
+  const defs: OpenAiCompatibleProvider[] = [
+    {
+      name: 'groq',
+      envKey: 'GROQ_API_KEY',
+      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+      modelsEndpoint: 'https://api.groq.com/openai/v1/models',
+      fallbackModels: ['llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'qwen/qwen3-32b'],
+    },
+    {
+      name: 'nvidia',
+      envKey: 'NVIDIA_API_KEY',
+      endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
+      modelsEndpoint: 'https://integrate.api.nvidia.com/v1/models',
+      fallbackModels: [
+        'meta/llama-3.1-8b-instruct',
+        'mistralai/mistral-small-24b-instruct',
+        'qwen/qwen2.5-72b-instruct',
+      ],
+    },
+    {
+      name: 'openrouter',
+      envKey: 'OPENROUTER_API_KEY',
+      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+      modelsEndpoint: null,
+      fallbackModels: ['openrouter/free'],
+    },
+  ];
+
+  const configured: Array<OpenAiCompatibleProvider & { apiKey: string }> = [];
+  for (const def of defs) {
+    const apiKey = cleanOptionalApiKey(process.env[def.envKey]);
+    if (apiKey) {
+      configured.push({ ...def, apiKey });
+    }
+  }
+  return configured;
+}
+
+function isChatCapableDiscoveredModel(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return !(
+    lower.includes('whisper') ||
+    lower.includes('tts') ||
+    lower.includes('guard') ||
+    lower.includes('embed') ||
+    lower.includes('rerank') ||
+    lower.includes('moderation') ||
+    lower.includes('safeguard') ||
+    lower.includes('ocr') ||
+    lower.includes('parse')
+  );
+}
+
+async function resolveOpenAiProviderModels(
+  provider: OpenAiCompatibleProvider & { apiKey: string }
+): Promise<string[]> {
+  if (!provider.modelsEndpoint) {
+    return provider.fallbackModels;
+  }
+
+  const cacheKey = `${provider.name}:${provider.apiKey.slice(-8)}`;
+  const cached = cachedProviderModels.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < PROVIDER_MODELS_CACHE_TTL_MS) {
+    return cached.models;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const res = await fetch(provider.modelsEndpoint, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${provider.apiKey}`,
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return provider.fallbackModels;
+    }
+
+    const data = (await res.json()) as {
+      data?: Array<{ id?: string; active?: boolean }>;
+    };
+    const availableIds = (data.data ?? [])
+      .filter((m) => m.id && m.active !== false)
+      .map((m) => String(m.id));
+    if (availableIds.length === 0) {
+      return provider.fallbackModels;
+    }
+
+    const availableSet = new Set(availableIds);
+    const preferredActive = provider.fallbackModels.filter((m) => availableSet.has(m));
+    const preferredSet = new Set(preferredActive);
+    const otherChatActive = availableIds.filter(
+      (id) => !preferredSet.has(id) && isChatCapableDiscoveredModel(id)
+    );
+    const merged = [...preferredActive, ...otherChatActive];
+    if (merged.length > 0) {
+      cachedProviderModels.set(cacheKey, { fetchedAt: Date.now(), models: merged });
+      return merged;
+    }
+  } catch {
+    // Fall back silently to static active list if /models is unreachable
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return provider.fallbackModels;
+}
+
+function isDeprecatedOrMissingModelError(status: number, errBody: string): boolean {
+  if (status === 404 || status === 410) return true;
+  if (status === 400) {
+    return /decommission|not found|does not exist|model_not_found|invalid model|deprecated|gone/i.test(
+      errBody
+    );
+  }
+  return false;
+}
+
+function extractOpenAiMessageContent(data: unknown): string {
+  const payload = data as {
+    choices?: Array<{
+      message?: {
+        content?: string | Array<{ type?: string; text?: string }>;
+      };
+    }>;
+  };
+  const content = payload?.choices?.[0]?.message?.content;
+  if (typeof content === 'string') return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+      .join('')
+      .trim();
+  }
+  return '';
+}
+
+function parseJsonPayload<T>(rawText: string): T {
+  let cleaned = rawText.trim();
+  if (!cleaned) {
+    throw new Error('Resposta JSON vazia retornada pelo provedor de IA.');
+  }
+
+  const fenceMatch = cleaned.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fenceMatch && fenceMatch[1]) {
+    cleaned = fenceMatch[1].trim();
+  }
+
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const firstObj = cleaned.indexOf('{');
+    const lastObj = cleaned.lastIndexOf('}');
+    const firstArr = cleaned.indexOf('[');
+    const lastArr = cleaned.lastIndexOf(']');
+
+    const objCandidate =
+      firstObj !== -1 && lastObj > firstObj ? cleaned.slice(firstObj, lastObj + 1) : null;
+    const arrCandidate =
+      firstArr !== -1 && lastArr > firstArr ? cleaned.slice(firstArr, lastArr + 1) : null;
+
+    const candidate =
+      objCandidate && arrCandidate
+        ? firstObj <= firstArr
+          ? objCandidate
+          : arrCandidate
+        : objCandidate || arrCandidate;
+
+    if (candidate) {
+      return JSON.parse(candidate) as T;
+    }
+    throw new Error('Falha ao interpretar JSON retornado pelo provedor de fallback.');
+  }
+}
+
+export async function callOpenAiCompatibleChat(params: {
+  provider: OpenAiCompatibleProvider & { apiKey: string };
+  systemInstruction: string;
+  prompt: string;
+  jsonMode: boolean;
+  timeoutMs: number;
+}): Promise<string> {
+  const discoveredModels = await resolveOpenAiProviderModels(params.provider);
+  const now = Date.now();
+  const healthy = discoveredModels.filter(
+    (m) => (providerModelCooldownUntil.get(`${params.provider.name}:${m}`) ?? 0) <= now
+  );
+  const candidateModels = (healthy.length > 0 ? healthy : discoveredModels).slice(0, 3);
+
+  const attemptModelRequest = async (
+    model: string,
+    useJsonResponseFormat: boolean
+  ): Promise<{ ok: true; text: string } | { ok: false; retryNextModel: boolean; error: Error }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.provider.apiKey}`,
+      };
+      if (params.provider.name === 'openrouter') {
+        headers['X-Title'] = 'Fabrica de Cortes GTA 6 Dark';
+      }
+
+      const body: Record<string, unknown> = {
+        model,
+        messages: [
+          { role: 'system', content: params.systemInstruction },
+          { role: 'user', content: params.prompt },
+        ],
+        temperature: params.jsonMode ? 0.2 : 0.4,
+      };
+      if (useJsonResponseFormat) {
+        body.response_format = { type: 'json_object' };
+      }
+
+      const res = await fetch(params.provider.endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        if (
+          useJsonResponseFormat &&
+          res.status === 400 &&
+          /response_format|json_object/i.test(errBody)
+        ) {
+          return attemptModelRequest(model, false);
+        }
+        const err = new Error(
+          `Provedor ${params.provider.name} (${model}) retornou HTTP ${res.status}: ${errBody.slice(0, 240)}`
+        );
+        return {
+          ok: false,
+          retryNextModel: isDeprecatedOrMissingModelError(res.status, errBody),
+          error: err,
+        };
+      }
+
+      const data = await res.json();
+      const text = extractOpenAiMessageContent(data);
+      if (!text) {
+        return {
+          ok: false,
+          retryNextModel: false,
+          error: new Error(`Provedor ${params.provider.name} (${model}) retornou resposta vazia.`),
+        };
+      }
+      return { ok: true, text };
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') {
+        return {
+          ok: false,
+          retryNextModel: false,
+          error: new Error(
+            `Timeout após ${Math.round(params.timeoutMs / 1000)}s no provedor ${params.provider.name} (${model}).`
+          ),
+        };
+      }
+      return {
+        ok: false,
+        retryNextModel: false,
+        error: err instanceof Error ? err : new Error(String(err)),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let lastError: Error | null = null;
+  for (const model of candidateModels) {
+    const attempt = await attemptModelRequest(model, params.jsonMode);
+    if (attempt.ok) {
+      return attempt.text;
+    }
+    lastError = attempt.error;
+    if (attempt.retryNextModel) {
+      providerModelCooldownUntil.set(
+        `${params.provider.name}:${model}`,
+        Date.now() + PROVIDER_MODELS_CACHE_TTL_MS
+      );
+      continue;
+    }
+    throw attempt.error;
+  }
+
+  throw lastError ?? new Error(`Provedor ${params.provider.name} indisponível.`);
+}
+
+async function tryFallbackTextProviders(params: {
+  systemInstruction: string;
+  prompt: string;
+  jsonMode: boolean;
+  timeoutMs: number;
+}): Promise<string | null> {
+  const configured = getOpenAiCompatProviders();
+  if (configured.length === 0) {
+    return null;
+  }
+
+  const errors: string[] = [];
+  for (const provider of configured) {
+    try {
+      return await callOpenAiCompatibleChat({
+        provider,
+        systemInstruction: params.systemInstruction,
+        prompt: params.prompt,
+        jsonMode: params.jsonMode,
+        timeoutMs: params.timeoutMs,
+      });
+    } catch (err) {
+      errors.push(`${provider.name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  throw new Error(`Todos os provedores de fallback falharam (${errors.join(' | ')})`);
+}
+
 export async function generateStructuredJson<T>(params: {
   systemInstruction: string;
   prompt: string;
   schema: Record<string, unknown>;
   imagePart?: { mimeType: string; dataBase64: string } | null;
 }): Promise<T> {
-  const ai = getAiClient();
-  const parts: Array<
-    { text: string } | { inlineData: { mimeType: string; data: string } }
-  > = [];
+  const hasImagePart = Boolean(params.imagePart);
+  const timeoutMs = hasImagePart ? 55000 : getAiRequestTimeoutMs();
 
-  if (params.imagePart) {
-    parts.push({
-      inlineData: {
-        mimeType: params.imagePart.mimeType,
-        data: params.imagePart.dataBase64,
-      },
-    });
+  let geminiError: unknown = null;
+  if (isGeminiConfigured()) {
+    try {
+      const ai = getAiClient();
+      const parts: Array<
+        { text: string } | { inlineData: { mimeType: string; data: string } }
+      > = [];
+
+      if (params.imagePart) {
+        parts.push({
+          inlineData: {
+            mimeType: params.imagePart.mimeType,
+            data: params.imagePart.dataBase64,
+          },
+        });
+      }
+      parts.push({ text: params.prompt });
+
+      const runGemini = withModelFallback(
+        (model) =>
+          ai.models.generateContent({
+            model,
+            contents: { parts },
+            config: {
+              systemInstruction: params.systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema: params.schema,
+            },
+          }),
+        timeoutMs,
+        { fastTextMode: !hasImagePart }
+      );
+
+      const { result: response } = hasImagePart
+        ? await runGemini
+        : await withTimeout(runGemini, timeoutMs);
+
+      const jsonStr = (response.text ?? '{}').trim();
+      return parseJsonPayload<T>(jsonStr);
+    } catch (err) {
+      geminiError = err;
+      if (hasImagePart) {
+        throw err instanceof Error ? err : new Error(formatGeminiError(err));
+      }
+    }
+  } else {
+    if (hasImagePart) {
+      getAiClient();
+    }
+    geminiError = new Error(
+      'Chave GEMINI_API_KEY não configurada no servidor. Adicione sua chave no painel Settings > Secrets do ambiente.'
+    );
   }
-  parts.push({ text: params.prompt });
 
-  const { result: response } = await withModelFallback((model) =>
-    ai.models.generateContent({
-      model,
-      contents: { parts },
-      config: {
-        systemInstruction: params.systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: params.schema,
-      },
-    })
-  );
+  const schemaInstruction = `${params.systemInstruction}\n\nIMPORTANTE: Responda EXCLUSIVAMENTE com um objeto JSON válido (sem texto extra ou blocos markdown) seguindo estritamente este esquema:\n${JSON.stringify(params.schema)}`;
+  try {
+    const fallbackRaw = await tryFallbackTextProviders({
+      systemInstruction: schemaInstruction,
+      prompt: params.prompt,
+      jsonMode: true,
+      timeoutMs,
+    });
+    if (fallbackRaw !== null) {
+      return parseJsonPayload<T>(fallbackRaw);
+    }
+  } catch (fallbackErr) {
+    const geminiMsg = formatGeminiError(geminiError);
+    const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+    throw new Error(`${geminiMsg} (${fbMsg})`);
+  }
 
-  const jsonStr = (response.text ?? '{}').trim();
-  return JSON.parse(jsonStr) as T;
+  throw new Error(formatGeminiError(geminiError));
 }
 
 export async function generateText(params: {
   systemInstruction: string;
   prompt: string;
 }): Promise<string> {
-  const ai = getAiClient();
-  const { result: response } = await withModelFallback((model) =>
-    ai.models.generateContent({
-      model,
-      contents: params.prompt,
-      config: {
-        systemInstruction: params.systemInstruction,
-      },
-    })
-  );
-  return (response.text ?? '').trim();
+  const timeoutMs = getAiRequestTimeoutMs();
+  let geminiError: unknown = null;
+
+  if (isGeminiConfigured()) {
+    try {
+      const ai = getAiClient();
+      const { result: response } = await withTimeout(
+        withModelFallback(
+          (model) =>
+            ai.models.generateContent({
+              model,
+              contents: params.prompt,
+              config: {
+                systemInstruction: params.systemInstruction,
+              },
+            }),
+          timeoutMs,
+          { fastTextMode: true }
+        ),
+        timeoutMs
+      );
+      return (response.text ?? '').trim();
+    } catch (err) {
+      geminiError = err;
+    }
+  } else {
+    geminiError = new Error(
+      'Chave GEMINI_API_KEY não configurada no servidor. Adicione sua chave no painel Settings > Secrets do ambiente.'
+    );
+  }
+
+  try {
+    const fallbackText = await tryFallbackTextProviders({
+      systemInstruction: params.systemInstruction,
+      prompt: params.prompt,
+      jsonMode: false,
+      timeoutMs,
+    });
+    if (fallbackText !== null) {
+      return fallbackText;
+    }
+  } catch (fallbackErr) {
+    const geminiMsg = formatGeminiError(geminiError);
+    const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+    throw new Error(`${geminiMsg} (${fbMsg})`);
+  }
+
+  throw new Error(formatGeminiError(geminiError));
 }
