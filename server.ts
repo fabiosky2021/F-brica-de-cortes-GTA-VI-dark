@@ -316,6 +316,10 @@ async function getDiagnostics(): Promise<SystemDiagnostics> {
     ttsAvailable,
     storageDriver: 'local-json-firebase-ready',
     diskUsageBytes: storage.getDiskUsageBytes(),
+    storagePaths: {
+      outputsDir: OUTPUTS_DIR,
+      uploadsDir: UPLOADS_DIR,
+    },
     emailIntegration: getEmailIntegrationDiagnostics(),
   };
 }

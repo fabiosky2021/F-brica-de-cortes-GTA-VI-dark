@@ -20,3 +20,7 @@
 - **Versão Celular (PWA Instalável):** Integrado `vite-plugin-pwa`, manifesto standalone (`GTA6 Cortes`), `apple-touch-icon.png` (180x180), `pwa-maskable-512.png`, `PWAInstallButton` (Android/Desktop/iOS Safari) e indicador offline.
 - **Atualizadores Seguros (`atualizar.bat` / `atualizar.sh`):** Scripts locais que atualizam código/dependências e recompilam preservando `.env` e `data/`.
 
+## [2026-12-03] — Galeria Dedicada de Cortes e Atalho Local da Pasta de Saída
+- **Galeria de Cortes (`CutsGallery.tsx` / `'gallery'`):** Adicionada view dedicada no menu lateral com grade responsiva 9:16, player de vídeo integrado, filtros por status, busca, revisão rápida (Aprovar/Reprovar), download direto de `.mp4` e `.srt`, e exibição do caminho físico exato onde os cortes são salvos (`data/outputs/`).
+- **Diagnóstico de Pastas (`server.ts` / `types.ts`):** Expostos `storagePaths.outputsDir` e `storagePaths.uploadsDir` em `SystemDiagnostics` para exibição fiel no painel.
+- **Atalho Local no Windows (`install.ps1` / `atualizar.bat`):** Criação automática do atalho `Pasta de Videos Cortados.lnk` na raiz do projeto apontando para `data\outputs\` (ignorado pelo `.gitignore`).

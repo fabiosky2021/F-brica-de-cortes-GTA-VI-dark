@@ -488,6 +488,10 @@ export interface SystemDiagnostics {
   ttsAvailable?: boolean;
   storageDriver: 'local-json-firebase-ready';
   diskUsageBytes: number;
+  storagePaths?: {
+    outputsDir: string;
+    uploadsDir: string;
+  };
   emailIntegration?: {
     configured: boolean;
     provider: 'smtp' | 'gmail_oauth' | 'none';
@@ -508,6 +512,7 @@ export type DashboardView =
   | 'upload'
   | 'analysis'
   | 'editor'
+  | 'gallery'
   | 'history'
   | 'settings';
 

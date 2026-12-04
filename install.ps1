@@ -150,12 +150,13 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-# 6. Criar atalhos com icone do projeto (Area de Trabalho e Menu Iniciar)
+# 6. Criar atalhos com icone do projeto (Area de Trabalho, Menu Iniciar e Pasta de Videos Cortados)
 $iconPath = Join-Path $PSScriptRoot "public\icons\app-icon.ico"
 $launcherPath = Join-Path $PSScriptRoot "iniciar-estudio.bat"
-if ((Test-Path $iconPath) -and (Test-Path $launcherPath)) {
-    try {
-        $wsh = New-Object -ComObject WScript.Shell
+$outputsFolderPath = Join-Path $PSScriptRoot "data\outputs"
+try {
+    $wsh = New-Object -ComObject WScript.Shell
+    if ((Test-Path $iconPath) -and (Test-Path $launcherPath)) {
         $desktopDir = [Environment]::GetFolderPath("Desktop")
         $startMenuDir = [Environment]::GetFolderPath("Programs")
         foreach ($dir in @($desktopDir, $startMenuDir)) {
@@ -170,9 +171,17 @@ if ((Test-Path $iconPath) -and (Test-Path $launcherPath)) {
             }
         }
         Write-Host "OK: Atalhos criados na Area de Trabalho e Menu Iniciar com o icone do projeto." -ForegroundColor Green
-    } catch {
-        Write-Host "Aviso: Nao foi possivel criar o atalho automatico ($($_.Exception.Message))." -ForegroundColor Yellow
     }
+    if (Test-Path $outputsFolderPath) {
+        $cutsLnkPath = Join-Path $PSScriptRoot "Pasta de Videos Cortados.lnk"
+        $cutsShortcut = $wsh.CreateShortcut($cutsLnkPath)
+        $cutsShortcut.TargetPath = $outputsFolderPath
+        $cutsShortcut.Description = "Pasta onde ficam os videos cortados MP4 e legendas SRT (data\\outputs)"
+        $cutsShortcut.Save()
+        Write-Host "OK: Atalho 'Pasta de Videos Cortados' criado na pasta do projeto -> data\\outputs" -ForegroundColor Green
+    }
+} catch {
+    Write-Host "Aviso: Nao foi possivel criar os atalhos automaticos ($($_.Exception.Message))." -ForegroundColor Yellow
 }
 
 Write-Host "`n============================================================" -ForegroundColor Green
@@ -181,6 +190,7 @@ Write-Host "============================================================" -Foreg
 Write-Host "Para iniciar o estudio agora:"
 Write-Host "  Clique duas vezes em iniciar-estudio.bat"
 Write-Host "  ou execute no terminal: npm start"
+Write-Host "Videos cortados (.mp4 / .srt) sao salvos em: data\\outputs"
 Write-Host "Acesse no navegador: http://localhost:3000"
 Write-Host "============================================================" -ForegroundColor Green
 exit 0

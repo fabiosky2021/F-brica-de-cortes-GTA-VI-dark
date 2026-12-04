@@ -24,6 +24,8 @@ function ensureDataDirectories() {
     }
   }
   console.log('✓ Diretórios de dados (data/*) verificados.');
+  console.log('  - Vídeos cortados (.mp4 / .srt): data/outputs/');
+  console.log('  - Vídeos enviados (brutos):      data/uploads/');
 }
 
 function setOrUpdateEnvLine(content, key, value) {

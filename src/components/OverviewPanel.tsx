@@ -361,13 +361,22 @@ export function OverviewPanel({
                 Acompanhe o último vídeo enviado e os MP4 verticais gerados
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('history')}
-              className="text-xs font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Ver histórico completo
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('gallery')}
+                className="text-xs font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap cursor-pointer"
+              >
+                Abrir galeria
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('history')}
+                className="text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap cursor-pointer"
+              >
+                Histórico
+              </button>
+            </div>
           </div>
 
           {latestVideo ? (

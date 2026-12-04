@@ -66,9 +66,15 @@ if errorlevel 1 (
   exit /b 1
 )
 
+if exist "data\outputs" (
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $w = New-Object -ComObject WScript.Shell; $s = $w.CreateShortcut((Join-Path '%~dp0' 'Pasta de Videos Cortados.lnk')); $s.TargetPath = (Join-Path '%~dp0' 'data\outputs'); $s.Save() } catch {}" >nul 2>nul
+)
+
 echo.
 echo ============================================================
 echo   Atualizacao concluida com sucesso!
 echo   Inicie o estudio clicando em: iniciar-estudio.bat
+echo   Videos cortados (.mp4 e .srt): data\outputs\
+echo   Atalho criado na pasta: Pasta de Videos Cortados
 echo ============================================================
 pause

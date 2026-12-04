@@ -8,6 +8,7 @@ import {
   History,
   Image as ImageIcon,
   LayoutDashboard,
+  LayoutGrid,
   Lock,
   LogOut,
   Menu,
@@ -34,6 +35,7 @@ import { AgentsCenter } from './components/AgentsCenter';
 import { AnalysisCenter } from './components/AnalysisCenter';
 import { ComplianceAuditPanel } from './components/ComplianceAuditPanel';
 import { CutEditor } from './components/CutEditor';
+import { CutsGallery } from './components/CutsGallery';
 import { HermesStudio } from './components/HermesStudio';
 import { OverviewPanel } from './components/OverviewPanel';
 import { ProductionHistory } from './components/ProductionHistory';
@@ -63,6 +65,7 @@ const NAV_ITEMS: Array<{
   { id: 'upload', label: 'Upload de vídeos', icon: UploadCloud },
   { id: 'analysis', label: 'Central de análise', icon: Activity },
   { id: 'editor', label: 'Editor de cortes', icon: Scissors },
+  { id: 'gallery', label: 'Galeria de Cortes', icon: LayoutGrid },
   { id: 'history', label: 'Histórico de produções', icon: History },
   { id: 'settings', label: 'Configurações', icon: Settings },
 ];
@@ -686,6 +689,20 @@ export default function App() {
                   selectedCutId={selectedCutId}
                   onSelectCut={(id) => setSelectedCutId(id)}
                   onDatabaseUpdate={(nextDb) => setDb(nextDb)}
+                  onNavigate={navigateTo}
+                />
+              )}
+
+              {view === 'gallery' && (
+                <CutsGallery
+                  db={db}
+                  diagnostics={diagnostics}
+                  onDatabaseUpdate={(nextDb) => setDb(nextDb)}
+                  onDatabaseRefresh={loadState}
+                  onOpenInEditor={(cutId) => {
+                    setSelectedCutId(cutId);
+                    navigateTo('editor');
+                  }}
                   onNavigate={navigateTo}
                 />
               )}
