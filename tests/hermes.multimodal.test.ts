@@ -23,10 +23,12 @@ process.env.OPENROUTER_API_KEY = '';
 const serverMod = await import('../server.ts');
 const storageMod = await import('../server/storage.ts');
 const geminiMod = await import('../server/gemini.ts');
+const actionsMod = await import('../src/utils/hermesActions.ts');
 
 const { createApp } = serverMod;
 const { ensureDirectories } = storageMod;
 const { wrapRawPcmInWavHeader } = geminiMod;
+const { normalizeAndDedupeSuggestedActions } = actionsMod;
 
 let testServer: http.Server;
 let baseUrl = '';
@@ -221,4 +223,83 @@ describe('Hermes WhatsApp Voice vs Text Modality & Suggestions Tests', () => {
     assert.equal(audioFetch.status, 200);
     assert.equal(audioFetch.headers.get('content-type'), 'audio/wav');
   });
+
+  it('3. Eliminates duplicate "Abrir painel" suggested action buttons and maps each to a distinct studio action', async () => {
+    const cleaned = normalizeAndDedupeSuggestedActions([
+      { id: 'd1', label: 'Abrir painel', actionType: 'navigate', targetView: 'gallery' },
+      { id: 'd2', label: 'Abrir painel', actionType: 'navigate', targetView: 'gallery' },
+      { id: 'd3', label: 'Abrir painel', actionType: 'navigate', targetView: 'upload' },
+      { id: 'd4', label: 'Abrir painel', actionType: 'navigate', targetView: 'upload' },
+    ]);
+
+    assert.equal(cleaned.length, 4);
+    assert.ok(cleaned.every((a) => a.label.toLowerCase() !== 'abrir painel'));
+    assert.equal(new Set(cleaned.map((a) => a.label.toLowerCase())).size, 4);
+    assert.ok(cleaned.some((a) => a.label === 'Abrir Galeria de Cortes' && a.targetView === 'gallery'));
+    assert.ok(cleaned.some((a) => a.label === 'Ver Central de Agentes' && a.targetView === 'agents'));
+    assert.ok(
+      cleaned.some(
+        (a) => a.label === 'Executar 1 Ciclo Agora' && a.actionType === 'run_autonomous_cycle'
+      )
+    );
+
+    // Verify end-to-end /api/hermes/chat also deduplicates generic "Abrir painel" buttons from LLM
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith(baseUrl)) {
+        return ORIGINAL_FETCH(input, init);
+      }
+      if (url === 'https://api.groq.com/openai/v1/models') {
+        return new Response(JSON.stringify({ data: [{ id: 'llama-3.1-8b-instant', active: true }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === 'https://api.groq.com/openai/v1/chat/completions') {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    intent: 'chat',
+                    reply: 'Aqui estão os atalhos distintos do estúdio.',
+                    suggestedActions: [
+                      { label: 'Abrir painel', actionType: 'navigate', targetView: 'gallery' },
+                      { label: 'Abrir painel', actionType: 'navigate', targetView: 'agents' },
+                      { label: 'Abrir painel', actionType: 'run_autonomous_cycle' },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const form = new FormData();
+    form.append('text', 'Quais atalhos tenho agora?');
+    const res = await ORIGINAL_FETCH(`${baseUrl}/api/hermes/chat`, {
+      method: 'POST',
+      headers: { Cookie: sessionCookie, Origin: baseUrl },
+      body: form,
+    });
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as {
+      hermesReply: {
+        suggestedActions: Array<{ label: string; actionType: string; targetView?: string }>;
+      };
+    };
+
+    const labels = data.hermesReply.suggestedActions.map((a) => a.label);
+    assert.deepEqual(labels, [
+      'Abrir Galeria de Cortes',
+      'Ver Central de Agentes',
+      'Executar 1 Ciclo Agora',
+    ]);
+  });
 });
+

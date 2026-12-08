@@ -48,6 +48,7 @@ import {
   isVirtualMemoryAuthorized,
   resolveAgentByIdentifier,
 } from './virtualMemory.ts';
+import { normalizeAndDedupeSuggestedActions } from '../src/utils/hermesActions.ts';
 
 function normalizeTokens(text: string): Set<string> {
   const cleaned = text
@@ -2425,6 +2426,8 @@ Responda em português brasileiro.`,
         }
       }
     }
+
+    actions = normalizeAndDedupeSuggestedActions(actions, 4);
 
     // Voice-in -> Voice-out synthesis (while Text-in remains clean Text-out)
     let responseAudioUrl: string | undefined;

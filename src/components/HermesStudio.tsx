@@ -36,6 +36,7 @@ import type {
   HermesSuggestedAction,
 } from '../types';
 import { cutStatusLabel, formatBytes, formatDateTime, formatTimecode } from '../utils/format';
+import { normalizeAndDedupeSuggestedActions } from '../utils/hermesActions';
 
 interface HermesStudioProps {
   db: FactoryDatabaseState;
@@ -1390,28 +1391,32 @@ export function HermesStudio({
                   );
                 })()}
 
-                {msg.suggestedActions && msg.suggestedActions.length > 0 && (
-                  <div className="pt-1 flex flex-wrap gap-2">
-                    {msg.suggestedActions.map((act) => (
-                      <button
-                        key={act.id}
-                        type="button"
-                        disabled={isSending}
-                        onClick={() => {
-                          if (act.actionType === 'send_prompt' && act.prompt) {
-                            submitPrompt(act.prompt);
-                          } else {
-                            onExecuteAction(act);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0D131D] border border-cyan-500/30 text-xs font-medium text-cyan-200 hover:bg-cyan-500/15 hover:border-cyan-400/60 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        <span>{act.label}</span>
-                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                      </button>
-                    ))}
-                  </div>
-                )}
+                {(() => {
+                  const uniqueActions = normalizeAndDedupeSuggestedActions(msg.suggestedActions);
+                  if (uniqueActions.length === 0) return null;
+                  return (
+                    <div className="pt-1 flex flex-wrap gap-2">
+                      {uniqueActions.map((act) => (
+                        <button
+                          key={act.id}
+                          type="button"
+                          disabled={isSending}
+                          onClick={() => {
+                            if (act.actionType === 'send_prompt' && act.prompt) {
+                              submitPrompt(act.prompt);
+                            } else {
+                              onExecuteAction(act);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#0D131D] border border-cyan-500/30 text-xs font-medium text-cyan-200 hover:bg-cyan-500/15 hover:border-cyan-400/60 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <span>{act.label}</span>
+                          <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           );
