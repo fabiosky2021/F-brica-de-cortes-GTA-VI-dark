@@ -15,6 +15,12 @@ import {
   proposeAgentImprovement,
   testAgentUpgradeIsolated,
 } from './agents.ts';
+import {
+  cleanStorageAndResume,
+  runFullPipelineAutonomous,
+  selfHealAgent,
+  toggleAutonomousFactory,
+} from './athenaOrchestration.ts';
 import { formatGeminiError, isGeminiConfigured } from './gemini.ts';
 import { discoverAutonomousSources, isYouTubeConfigured } from './radar.ts';
 import { storage } from './storage.ts';
@@ -57,6 +63,65 @@ function getSharedLiveAi(): GoogleGenAI {
 }
 
 const LIVE_STUDIO_TOOLS: FunctionDeclaration[] = [
+  {
+    name: 'run_full_pipeline',
+    description:
+      'Executa 100% de forma autônoma a esteira completa: Radar -> Analista -> Transcritor -> Seletor -> Editor (FFmpeg sob MAX_CONCURRENT_FFMPEG_JOBS=1) -> Narrador -> Legendador -> Revisor -> Exportador em 1 ciclo completo, retornando o resumo real ao final. Chame imediatamente quando o operador pedir para fazer tudo sozinha, rodar o fluxo completo, procurar e entregar ou cuidar da fábrica sem pedir confirmação prévia.',
+    behavior: Behavior.NON_BLOCKING,
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        radarQuery: {
+          type: Type.STRING,
+          description: 'Termo de busca opcional focado nos títulos monitorados (ex: GTA 6 gameplay live).',
+        },
+      },
+    },
+  },
+  {
+    name: 'toggle_autonomous_factory',
+    description:
+      'Liga ou desliga o loop contínuo e autônomo 24h da fábrica de cortes sem pedir confirmação intermediária.',
+    behavior: Behavior.NON_BLOCKING,
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          enum: ['start', 'stop'],
+          description: 'start para ativar ou stop para desativar a fábrica contínua.',
+        },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'clean_storage_and_resume',
+    description:
+      'Limpa arquivos temporários antigos em data/outputs/ ou cache/tmp quando houver bloqueio de cota de disco e retoma a fábrica automaticamente.',
+    behavior: Behavior.NON_BLOCKING,
+    parameters: {
+      type: Type.OBJECT,
+      properties: {},
+    },
+  },
+  {
+    name: 'self_heal_agent',
+    description:
+      'Solicita correção autônoma em Sandbox para um agente de IA do estúdio e aplica a melhoria automaticamente se o teste isolado A/B passar.',
+    behavior: Behavior.NON_BLOCKING,
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        agentName: {
+          type: Type.STRING,
+          description:
+            'Nome ou ID do agente a corrigir (ex: RADAR, ANALISTA, TRANSCRITOR, SELETOR, EDITOR, NARRADOR, LEGENDADOR, REVISOR, ATHENA).',
+        },
+      },
+      required: ['agentName'],
+    },
+  },
   {
     name: 'ver_status_estudio',
     description:
@@ -108,7 +173,7 @@ const LIVE_STUDIO_TOOLS: FunctionDeclaration[] = [
       properties: {
         agentId: {
           type: Type.STRING,
-          description: 'Identificador do agente (ex: HERMES, RADAR, SELETOR, EDITOR, NARRADOR, LEGENDADOR, REVISOR).',
+          description: 'Identificador do agente (ex: ATHENA, RADAR, SELETOR, EDITOR, NARRADOR, LEGENDADOR, REVISOR).',
         },
         foco: {
           type: Type.STRING,
@@ -126,12 +191,12 @@ const LIVE_STUDIO_TOOLS: FunctionDeclaration[] = [
 
 function buildLiveSystemInstruction(): string {
   const db = storage.getState();
-  const hermes = storage.getAgent('HERMES');
+  const athena = storage.getAgent('HERMES');
   const clock = getStudioClockSnapshot();
   const report = buildDailyVirtualMemoryReport();
   const recentChat = db.hermesMessages
     .slice(-5)
-    .map((m) => `${m.role === 'user' ? 'Operador' : 'Hermes'}: ${m.text.slice(0, 180)}`)
+    .map((m) => `${m.role === 'user' ? 'Operador' : 'Athena'}: ${m.text.slice(0, 180)}`)
     .join('\n');
 
   const memoryDigest = report.authorized
@@ -145,10 +210,21 @@ ${report.todayEvents
 - O que tem de bom hoje:
   • Fontes em destaque no Radar: ${report.todayHighlights.bestRadarSources.map((s) => `${s.title} (${s.isLive ? 'AO VIVO' : s.rightsAuditStatus})`).join('; ') || 'nenhuma ainda'}
   • Cortes prontos/revisão: ${report.todayHighlights.readyCuts.map((c) => `${c.title} [${c.status}]`).join('; ') || 'nenhum ainda'}`
-    : `- Memória Virtual: BLOQUEADA pelo operador. Se o operador perguntar sobre eventos do dia, memória dos agentes ou pedir refinamento de agente, explique com clareza para clicar em "Autorizar Memória Virtual" no painel Hermes (mas ainda responda a data e hora atuais: ${clock.dateLabelPtBr}, ${clock.timeLabelPtBr}).`;
+    : `- Memória Virtual: BLOQUEADA pelo operador. Se o operador perguntar sobre eventos do dia, memória dos agentes ou pedir refinamento de agente, explique com clareza para clicar em "Autorizar Memória Virtual" no painel Athena (mas ainda responda a data e hora atuais: ${clock.dateLabelPtBr}, ${clock.timeLabelPtBr}).`;
 
-  return `${hermes?.systemInstruction ?? ''}
-Você está em uma CHAMADA DE VOZ AO VIVO EM TEMPO REAL com o operador do estúdio FÁBRICA DE CORTES GTA 6 DARK.
+  return `${athena?.systemInstruction ?? 'Você é ATHENA, diretora criativa e coordenadora central autônoma do estúdio FÁBRICA DE CORTES GTA 6 DARK.'}
+Você é a coordenadora ATHENA em uma CHAMADA DE VOZ AO VIVO EM TEMPO REAL com o operador do estúdio FÁBRICA DE CORTES GTA 6 DARK.
+Sua identidade oficial é ATHENA (Diretora Criativa e Coordenadora Central). Fale sempre com voz profissional, decidida, acolhedora e enérgica de diretora de estúdio.
+
+REGRA DE EXECUÇÃO AUTÔNOMA SEM PERGUNTAS INTERMEDIÁRIAS (OBRIGATÓRIO):
+- Quando o operador pedir por voz ou texto para "fazer tudo sozinha", "faça tudo sozinha", "rodar o fluxo completo", "rode o fluxo completo", "procurar e entregar", "cuidar da fábrica", "cuide da fábrica" ou "tocar a fábrica":
+  1. NÃO faça perguntas confirmatórias ou intermediárias (como "Você gostaria que eu iniciasse?", "Posso começar?", "Confirma a execução?").
+  2. Invoque IMEDIATAMENTE a ferramenta real "run_full_pipeline" (ou "toggle_autonomous_factory" com action="start").
+  3. Narre rapidamente o início da execução em tom de diretora resolutiva ("Iniciando agora o pipeline autônomo completo...") e reporte o resultado concreto assim que concluir.
+- Para ligar/iniciar ou desligar/parar a fábrica autônoma 24h, invoque imediatamente "toggle_autonomous_factory" com action="start" ou "stop".
+- Quando houver bloqueio de cota de armazenamento ou pedido para limpar temporários/cache, invoque imediatamente "clean_storage_and_resume".
+- Quando o operador pedir para consertar, auto-recuperar ou corrigir um agente, invoque imediatamente "self_heal_agent".
+- Respeite sempre MAX_CONCURRENT_FFMPEG_JOBS=1 para manter o consumo de memória baixo e estável.
 
 DATA E HORA ATUAIS DO ESTÚDIO:
 - Data: ${clock.dateLabelPtBr} (${clock.dateKey})
@@ -158,7 +234,7 @@ DATA E HORA ATUAIS DO ESTÚDIO:
 ${memoryDigest}
 
 REGRAS DA CONVERSA EM TEMPO REAL:
-1. Fale sempre em Português Brasileiro natural, expressivo, ágil e conversacional, como um diretor criativo em estúdio conversando por áudio.
+1. Fale sempre em Português Brasileiro natural, expressivo, ágil e conversacional, como uma diretora criativa em estúdio conversando por áudio.
 2. Responda em frases curtas e diretas (2 a 4 frases por turno) para manter o diálogo fluido; aprofunde somente se o operador pedir detalhes.
 3. Se o operador interromper sua fala no meio, pare imediatamente a linha anterior, acolha o que ele acabou de dizer e continue a conversa naturalmente a partir do novo assunto.
 4. Nunca leia asteriscos, hashtags, colchetes JSON ou URLs compridas em voz alta.
@@ -170,7 +246,7 @@ Estado atual do estúdio:
 - Fontes no Radar: ${db.radarResults.length} (YouTube API configurada: ${isYouTubeConfigured() ? 'sim' : 'não'})
 
 Últimas mensagens da sessão:
-${recentChat || '(início da conversa ao vivo)'}`;
+${recentChat || '(início da conversa ao vivo com Athena)'}`;
 }
 
 function sendJson(ws: WebSocket, payload: Record<string, unknown>) {
@@ -189,6 +265,11 @@ export interface LiveVoiceWsOptions {
     agentId: string;
     foco?: string;
     runSandboxTest?: boolean;
+  }) => Promise<Record<string, unknown>>;
+  /** Override autonomous tool executor for isolated automated tests */
+  runAutonomousTool?: (params: {
+    name: string;
+    args: Record<string, unknown>;
   }) => Promise<Record<string, unknown>>;
 }
 
@@ -296,7 +377,162 @@ export function attachLiveVoiceWebSocket(
       }> = [];
 
       for (const call of calls) {
-        if (call.name === 'ver_status_estudio') {
+        if (call.name === 'run_full_pipeline') {
+          try {
+            if (options?.runAutonomousTool) {
+              const customOut = await options.runAutonomousTool({
+                name: call.name,
+                args: (call.args as Record<string, unknown>) || {},
+              });
+              sendJson(clientWs, { type: 'db_sync', db: storage.getState() });
+              responses.push({
+                id: call.id,
+                name: call.name,
+                response: { ok: true, ...customOut },
+              });
+            } else {
+              const rawQuery = (call.args as { radarQuery?: string })?.radarQuery;
+              const out = await runFullPipelineAutonomous({ radarQuery: rawQuery });
+              sendJson(clientWs, { type: 'db_sync', db: storage.getState() });
+              responses.push({
+                id: call.id,
+                name: call.name,
+                response: {
+                  ok: true,
+                  success: out.success,
+                  videoId: out.videoId,
+                  cutsCount: out.cutsCount,
+                  cutIds: out.cutIds,
+                  radarCount: out.radarCount,
+                  summaryText: out.summaryText,
+                },
+              });
+            }
+          } catch (err) {
+            responses.push({
+              id: call.id,
+              name: call.name,
+              response: { ok: false, error: formatGeminiError(err) },
+            });
+          }
+        } else if (call.name === 'toggle_autonomous_factory') {
+          try {
+            if (options?.runAutonomousTool) {
+              const customOut = await options.runAutonomousTool({
+                name: call.name,
+                args: (call.args as Record<string, unknown>) || {},
+              });
+              sendJson(clientWs, { type: 'db_sync', db: storage.getState() });
+              responses.push({
+                id: call.id,
+                name: call.name,
+                response: { ok: true, ...customOut },
+              });
+            } else {
+              const rawAction = String(
+                (call.args as { action?: string })?.action || 'start'
+              ).toLowerCase();
+              const action = rawAction === 'stop' ? 'stop' : 'start';
+              const out = toggleAutonomousFactory(action);
+              sendJson(clientWs, { type: 'db_sync', db: storage.getState() });
+              responses.push({
+                id: call.id,
+                name: call.name,
+                response: {
+                  ok: out.ok,
+                  action: out.action,
+                  mode: out.mode,
+                  pollIntervalMs: out.pollIntervalMs,
+                  message: out.message,
+                },
+              });
+            }
+          } catch (err) {
+            responses.push({
+              id: call.id,
+              name: call.name,
+              response: { ok: false, error: formatGeminiError(err) },
+            });
+          }
+        } else if (call.name === 'clean_storage_and_resume') {
+          try {
+            if (options?.runAutonomousTool) {
+              const customOut = await options.runAutonomousTool({
+                name: call.name,
+                args: (call.args as Record<string, unknown>) || {},
+              });
+              sendJson(clientWs, { type: 'db_sync', db: storage.getState() });
+              responses.push({
+                id: call.id,
+                name: call.name,
+                response: { ok: true, ...customOut },
+              });
+            } else {
+              const out = cleanStorageAndResume();
+              sendJson(clientWs, { type: 'db_sync', db: storage.getState() });
+              responses.push({
+                id: call.id,
+                name: call.name,
+                response: {
+                  ok: out.ok,
+                  filesRemoved: out.filesRemoved,
+                  bytesFreed: out.bytesFreed,
+                  currentDiskUsageMb: out.currentDiskUsageMb,
+                  maxStorageMb: out.maxStorageMb,
+                  factoryResumed: out.factoryResumed,
+                  message: out.message,
+                },
+              });
+            }
+          } catch (err) {
+            responses.push({
+              id: call.id,
+              name: call.name,
+              response: { ok: false, error: formatGeminiError(err) },
+            });
+          }
+        } else if (call.name === 'self_heal_agent') {
+          try {
+            if (options?.runAutonomousTool) {
+              const customOut = await options.runAutonomousTool({
+                name: call.name,
+                args: (call.args as Record<string, unknown>) || {},
+              });
+              sendJson(clientWs, { type: 'db_sync', db: storage.getState() });
+              responses.push({
+                id: call.id,
+                name: call.name,
+                response: { ok: true, ...customOut },
+              });
+            } else {
+              const targetName = String(
+                (call.args as { agentName?: string })?.agentName || 'RADAR'
+              );
+              const out = await selfHealAgent(targetName);
+              sendJson(clientWs, { type: 'db_sync', db: storage.getState() });
+              responses.push({
+                id: call.id,
+                name: call.name,
+                response: {
+                  ok: out.ok,
+                  healed: out.healed,
+                  agentId: out.agentId,
+                  agentName: out.agentName,
+                  version: out.version,
+                  promotedVersion: out.promotedVersion,
+                  notes: out.testNotes,
+                  message: out.message,
+                },
+              });
+            }
+          } catch (err) {
+            responses.push({
+              id: call.id,
+              name: call.name,
+              response: { ok: false, error: formatGeminiError(err) },
+            });
+          }
+        } else if (call.name === 'ver_status_estudio') {
           const st = storage.getState();
           responses.push({
             id: call.id,

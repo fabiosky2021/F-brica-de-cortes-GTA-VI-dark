@@ -172,7 +172,7 @@ export function UploadPanel({
       const res = await searchRadar(radarQuery.trim() || undefined);
       await onDatabaseRefresh();
       setRadarNotice(
-        `RADAR concluiu busca "${res.queryUsed}": ${res.results.length} resultados no YouTube (${res.liveCount} ao vivo · ${res.skippedDuplicates} duplicado(s) ignorado(s)). Resultados encaminhados ao Hermes.`
+        `RADAR concluiu busca "${res.queryUsed}": ${res.results.length} resultados no YouTube (${res.liveCount} ao vivo · ${res.skippedDuplicates} duplicado(s) ignorado(s)). Resultados encaminhados à Athena.`
       );
     } catch (err) {
       setRadarError(

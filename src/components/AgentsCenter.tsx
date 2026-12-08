@@ -112,7 +112,7 @@ export function AgentsCenter({ db, onDatabaseUpdate }: AgentsCenterProps) {
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-500 text-slate-950 font-semibold text-xs hover:bg-cyan-400 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>Criar novo agente (Hermes)</span>
+          <span>Criar novo agente (Athena)</span>
         </button>
       </div>
 
@@ -262,7 +262,7 @@ export function AgentsCenter({ db, onDatabaseUpdate }: AgentsCenterProps) {
                   ) : (
                     <Wrench className="w-3.5 h-3.5 text-cyan-400" />
                   )}
-                  <span>Preparar melhoria (Hermes)</span>
+                  <span>Preparar melhoria (Athena)</span>
                 </button>
               </div>
 

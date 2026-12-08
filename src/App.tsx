@@ -60,7 +60,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'dashboard', label: 'Painel principal', icon: LayoutDashboard },
   { id: 'compliance', label: 'Auditoria de conformidade', icon: ShieldCheck },
-  { id: 'hermes', label: 'Chat Hermes', icon: MessageSquare },
+  { id: 'hermes', label: 'Chat Athena', icon: MessageSquare },
   { id: 'voicestudio', label: 'VoiceStudio Pro (TTS)', icon: Volume2 },
   { id: 'thumbnail', label: 'Gerador de Capas (Thumb)', icon: ImageIcon },
   { id: 'agents', label: 'Central de agentes', icon: Bot },
@@ -593,7 +593,7 @@ export default function App() {
               {view === 'upload' ? (
                 <>
                   <MessageSquare className="w-3.5 h-3.5" />
-                  <span>Estúdio Hermes</span>
+                  <span>Estúdio Athena</span>
                 </>
               ) : (
                 <>

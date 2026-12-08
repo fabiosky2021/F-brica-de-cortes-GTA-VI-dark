@@ -326,7 +326,7 @@ export function SettingsPanel({
         <div className="grid sm:grid-cols-2 gap-4">
           <div className="flex items-center justify-between gap-3 p-3.5 rounded-lg border border-white/10 bg-[#0B0F17]">
             <div className="space-y-0.5">
-              <p className="text-xs font-medium text-white">Memória Virtual do Hermes</p>
+              <p className="text-xs font-medium text-white">Memória Virtual da Athena</p>
               <p className="text-[11px] text-slate-400">
                 Autoriza responder data/hora, eventos do dia, destaques de hoje e refinamento de agentes
               </p>

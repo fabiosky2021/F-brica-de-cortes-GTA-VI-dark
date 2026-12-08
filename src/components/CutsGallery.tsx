@@ -308,7 +308,7 @@ export function CutsGallery({
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-white/15 text-xs text-slate-200 hover:bg-white/10 cursor-pointer"
               >
                 <MessageSquare className="w-4 h-4" />
-                <span>Pedir ao Hermes</span>
+                <span>Pedir à Athena</span>
               </button>
             </div>
           )}

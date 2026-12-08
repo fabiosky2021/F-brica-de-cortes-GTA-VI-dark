@@ -130,7 +130,7 @@ export function OverviewPanel({
                 onClick={() => onNavigate('hermes')}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-white/15 bg-white/5 text-slate-100 font-medium text-sm hover:bg-white/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <span>Abrir Estúdio Hermes</span>
+                <span>Abrir Estúdio Athena</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -491,7 +491,7 @@ export function OverviewPanel({
 
           {db.agentLogs.length === 0 ? (
             <div className="p-6 text-xs text-slate-400">
-              Nenhuma tarefa executada ainda. Envie um vídeo ou converse com Hermes para iniciar a
+              Nenhuma tarefa executada ainda. Envie um vídeo ou converse com Athena para iniciar a
               orquestração.
             </div>
           ) : (

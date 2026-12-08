@@ -35,7 +35,7 @@ import {
 import { acquireVerifiedSourceVideo, verifySourceLicenseAutonomous } from './acquisition.ts';
 import { discoverAutonomousSources, isYouTubeConfigured } from './radar.ts';
 import { executeAutonomousRadarCycle, sanitizeUntrustedText } from './contactAgent.ts';
-import { geminiDeduplicator, videoOpLockManager } from './concurrency.ts';
+import { ConflictError, geminiDeduplicator, videoOpLockManager } from './concurrency.ts';
 import {
   assertVideoAuthorizedForProduction,
   evaluateMonetizationCompliance,
@@ -1724,6 +1724,24 @@ export async function orchestrateFactoryFlow(params: {
         });
         break;
       } catch (err) {
+        if (
+          err instanceof ConflictError ||
+          (err as { code?: string })?.code === 'CONCURRENT_CONFLICT'
+        ) {
+          const busyMsg = `Pipeline de cortes já em execução para "${targetVideo.originalName}". O ciclo em andamento concluirá a entrega.`;
+          updateStage('ANALISAR', 'completed', 'Mídia em processamento na esteira de produção.');
+          updateStage('CORTAR', 'running', busyMsg);
+          updateStage('ENTREGAR', 'pending', 'Aguardando finalização do processo ativo.');
+          storage.setAgentStatus('HERMES', 'idle');
+          return {
+            stages,
+            radarResults,
+            videoId: targetVideo.id,
+            analysis: storage.getState().analyses.find((a) => a.videoId === targetVideo?.id) ?? null,
+            cuts: storage.getState().cuts.filter((c) => c.videoId === targetVideo?.id),
+            summaryText: busyMsg,
+          };
+        }
         lastPipeErr = err;
         const raw = (err instanceof Error ? err.message : String(err)).toLowerCase();
         const retryable =
@@ -2052,11 +2070,11 @@ export async function handleHermesChat(params: {
     const modalityGuidance =
       responseModality === 'voice'
         ? `MODO DE RESPOSTA: VOZ (o operador enviou um áudio estilo WhatsApp).
-- Escreva "reply" em Português Brasileiro fluido, natural, direto e expressivo como um diretor criativo falando em mensagem de voz no estúdio.
+- Escreva "reply" em Português Brasileiro fluido, natural, direto e expressivo como ATHENA, diretora criativa falando em mensagem de voz no estúdio.
 - Evite asteriscos de markdown (**), listas longas com símbolos ou URLs cruas dentro de "reply"; prefira 2 a 5 frases objetivas, claras e envolventes, fáceis de ouvir.
 - Se o áudio do operador não tiver fala audível clara, responda educadamente por voz pedindo para repetir mais perto do microfone ou oferecendo as ações rápidas.`
         : `MODO DE RESPOSTA: TEXTO (o operador digitou uma mensagem escrita ou enviou imagem).
-- Escreva "reply" em Português Brasileiro bem estruturado, objetivo e de alto nível de estúdio criativo (ganchos práticos, orientação de corte 9:16, fair use/monetização, zooms de tensão, legendas destacadas, trilha phonk/eletrônica e próximos comandos concretos).`;
+- Escreva "reply" em Português Brasileiro bem estruturado, objetivo e de alto nível de estúdio criativo como ATHENA, diretora de produção (ganchos práticos, orientação de corte 9:16, fair use/monetização, zooms de tensão, legendas destacadas, trilha phonk/eletrônica e próximos comandos concretos).`;
 
     const structured = await generateStructuredJson<{
       intent:
@@ -2065,7 +2083,10 @@ export async function handleHermesChat(params: {
         | 'orchestrate_full'
         | 'analyze_only'
         | 'autonomous_cycle'
-        | 'agent_refinement';
+        | 'agent_refinement'
+        | 'toggle_factory'
+        | 'clean_storage'
+        | 'self_heal';
       radarQuery?: string;
       targetAgentId?: string;
       refinementGoal?: string;
@@ -2102,18 +2123,27 @@ export async function handleHermesChat(params: {
         prompt?: string;
       }>;
     }>({
-      systemInstruction: `${hermesAgent?.systemInstruction ?? ''}
-Você atua como o ORQUESTRADOR CENTRAL da FÁBRICA DE CORTES GTA 6 DARK e PAINEL MULTIMODAL DE CRIAÇÃO DE CONTEÚDO.
+      systemInstruction: `${hermesAgent?.systemInstruction ?? 'Você é ATHENA, diretora criativa e coordenadora central autônoma do estúdio FÁBRICA DE CORTES GTA 6 DARK.'}
+Você atua como a coordenadora central ATHENA da FÁBRICA DE CORTES GTA 6 DARK e PAINEL MULTIMODAL DE CRIAÇÃO DE CONTEÚDO.
 ${modalityGuidance}
+
+REGRA DE EXECUÇÃO AUTÔNOMA SEM PERGUNTAS INTERMEDIÁRIAS (OBRIGATÓRIO):
+- Quando o operador pedir frases como "fazer tudo sozinha", "faça tudo sozinha", "rodar o fluxo completo", "rode o fluxo completo", "procurar e entregar", "cuidar da fábrica", "cuide da fábrica" ou "tocar a fábrica":
+  * NUNCA faça perguntas intermediárias ou confirmatórias (como "Você confirma?", "Posso iniciar?").
+  * Classifique IMEDIATAMENTE como "intent": "orchestrate_full" para execução autônoma do pipeline de ponta a ponta.
+  * Respeite sempre MAX_CONCURRENT_FFMPEG_JOBS=1 para manter o consumo de memória baixo e estável.
 
 MEMÓRIA VIRTUAL, DATA/HORA E EVENTOS DO DIA:
 - O campo "clock" contém a data oficial, dia da semana e hora atual exata do estúdio (${dailyReport.clock.dateLabelPtBr}, ${dailyReport.clock.timeLabelPtBr}, fuso ${dailyReport.clock.timeZone}). Use sempre esses valores reais ao responder data e hora.
 - Quando "virtualMemoryAuthorized" for true, você tem autorização total para consultar "dailyBriefing.todayEvents" (eventos que ocorreram hoje), "dailyBriefing.todayHighlights" (o que tem de bom hoje: fontes ao vivo, melhores momentos de tensão, cortes prontos, pendências) e "dailyBriefing.agentsMemory" (memória de trabalho de cada agente). Nunca invente eventos que não estejam nos dados.
-- Quando "virtualMemoryAuthorized" for false, informe claramente que a memória virtual está bloqueada e peça para o operador clicar no botão "Autorizar Memória Virtual" no painel Hermes ou em Configurações.
+- Quando "virtualMemoryAuthorized" for false, informe claramente que a memória virtual está bloqueada e peça para o operador clicar no botão "Autorizar Memória Virtual" no painel Athena ou em Configurações.
 
 Classifique a intenção real do operador no campo "intent":
-- "agent_refinement": quando o operador pedir refinamento, melhoria, calibração ou ajuste de prompt/instruções de algum agente de IA do estúdio (ex: "refinar agente", "melhorar o Radar/Seletor/Narrador/Hermes", "refinamento de agente de IA"). Informe também "targetAgentId" (ex: HERMES, RADAR, SELETOR, EDITOR, NARRADOR, LEGENDADOR, REVISOR) e "refinementGoal".
-- "orchestrate_full": quando o operador pedir para executar o fluxo completo (PROCURAR -> ANALISAR -> CORTAR -> ENTREGAR), produzir os 3 cortes automáticos ou rodar a fábrica inteira por comando único (e NÃO houver imagem anexada).
+- "orchestrate_full": quando o operador pedir para "fazer tudo sozinha", "rodar o fluxo completo", "procurar e entregar", "cuidar da fábrica" ou produzir os cortes automáticos de ponta a ponta sem perguntas prévias.
+- "toggle_factory": quando o operador pedir para ligar, ativar, desligar ou parar o loop contínuo 24h da fábrica.
+- "clean_storage": quando o operador pedir para limpar disco, armazenamento, arquivos temporários ou destravar cota.
+- "self_heal": quando o operador pedir auto-recuperação, correção ou conserto de um agente em Sandbox.
+- "agent_refinement": quando o operador pedir refinamento, melhoria, calibração ou ajuste de prompt/instruções de algum agente de IA do estúdio (ex: "refinar agente", "melhorar o Radar/Seletor/Narrador/Athena", "refinamento de agente de IA"). Informe também "targetAgentId" (ex: ATHENA, RADAR, SELETOR, EDITOR, NARRADOR, LEGENDADOR, REVISOR) e "refinementGoal".
 - "autonomous_cycle": quando o operador pedir especificamente para rodar o ciclo autônomo do RADAR e CONTATO, investigar fontes/canais, auditar direitos, contatar criadores ou buscar matéria-prima de forma autônoma.
 - "radar_search": quando o operador pedir especificamente para procurar/pesquisar vídeos ou lives dos títulos monitorados (GTA 6, Marvel's Wolverine, Death Stranding 2, Phantom Blade Zero, Street Fighter live-action) no Radar. Informe também "radarQuery".
 - "analyze_only": quando pedir apenas para analisar o vídeo já enviado sem cortar ainda.
@@ -2139,7 +2169,7 @@ ${JSON.stringify({
   ).slice(0, 2200),
 })}
 
-Responda em português brasileiro.`,
+Responda em português brasileiro como a coordenadora ATHENA.`,
       imagePart,
       schema: {
         type: Type.OBJECT,
@@ -2176,19 +2206,51 @@ Responda em português brasileiro.`,
       'analyze_only',
       'autonomous_cycle',
       'agent_refinement',
+      'toggle_factory',
+      'clean_storage',
+      'self_heal',
     ]);
     const rawIntent = String(structured.intent || 'chat').trim();
+
+    // Deterministic trigger detection enforcing immediate execution without intermediate questions
+    const lowerUserText = combinedUserText.toLowerCase();
+    const isAutonomousAllTrigger =
+      /\b(fazer tudo sozinha|fa[çc]a tudo sozinha|rodar o fluxo completo|rode o fluxo completo|procurar e entregar|cuidar da f[aá]brica|cuide da f[aá]brica|tocar a f[aá]brica|executar fluxo completo|executa tudo sozinha)\b/i.test(
+        lowerUserText
+      );
+    const isToggleFactoryTrigger =
+      /\b(ligar f[aá]brica|ativar f[aá]brica|iniciar f[aá]brica cont[ií]nua|desligar f[aá]brica|parar f[aá]brica|pausar f[aá]brica|toggle f[aá]brica)\b/i.test(
+        lowerUserText
+      );
+    const isCleanStorageTrigger =
+      /\b(limpar disco|limpar armazenamento|limpar tempor[aá]rios|destravar cota|limpar cache)\b/i.test(
+        lowerUserText
+      );
+    const isSelfHealTrigger =
+      /\b(auto-?recuperar|corrigir agente|consertar agente|self heal)\b/i.test(lowerUserText);
+
     const intent = imagePart
       ? 'chat'
-      : allowedIntents.has(rawIntent)
-        ? (rawIntent as
-            | 'chat'
-            | 'radar_search'
-            | 'orchestrate_full'
-            | 'analyze_only'
-            | 'autonomous_cycle'
-            | 'agent_refinement')
-        : 'chat';
+      : isAutonomousAllTrigger
+        ? 'orchestrate_full'
+        : isToggleFactoryTrigger
+          ? 'toggle_factory'
+          : isCleanStorageTrigger
+            ? 'clean_storage'
+            : isSelfHealTrigger
+              ? 'self_heal'
+              : allowedIntents.has(rawIntent)
+                ? (rawIntent as
+                    | 'chat'
+                    | 'radar_search'
+                    | 'orchestrate_full'
+                    | 'analyze_only'
+                    | 'autonomous_cycle'
+                    | 'agent_refinement'
+                    | 'toggle_factory'
+                    | 'clean_storage'
+                    | 'self_heal')
+                : 'chat';
     let attachedRadar: RadarResult[] | undefined;
     let attachedCutIds: string[] | undefined;
     let attachedStages: PipelineStageState[] | undefined;
@@ -2246,6 +2308,85 @@ Responda em português brasileiro.`,
         const errText = formatGeminiError(err);
         finalReplyText = `Falha controlada na orquestração do fluxo: ${errText}`;
       }
+    } else if (intent === 'toggle_factory') {
+      try {
+        const { toggleAutonomousFactory } = await import('./athenaOrchestration.ts');
+        const act =
+          lowerUserText.includes('desligar') ||
+          lowerUserText.includes('parar') ||
+          lowerUserText.includes('pausar') ||
+          lowerUserText.includes('stop')
+            ? 'stop'
+            : 'start';
+        const out = toggleAutonomousFactory(act);
+        finalReplyText =
+          responseModality === 'voice'
+            ? out.message
+            : `[FÁBRICA AUTÔNOMA CONTÍNUA · ATHENA]\n• Ação: ${out.action.toUpperCase()}\n• Status: ${out.mode}\n• Intervalo: ${Math.round(out.pollIntervalMs / 1000)}s\n\n${out.message}`;
+        structured.suggestedActions = [
+          {
+            label: out.action === 'start' ? 'Parar Fábrica Contínua' : 'Iniciar Fábrica Contínua',
+            actionType: 'send_prompt',
+            prompt: out.action === 'start' ? 'Desligar fábrica autônoma' : 'Iniciar fábrica autônoma',
+          },
+          {
+            label: 'Ver Fila de Produção',
+            actionType: 'navigate',
+            targetView: 'dashboard',
+          },
+          ...(structured.suggestedActions ?? []).slice(0, 1),
+        ];
+      } catch (err) {
+        finalReplyText = `Falha ao alternar fábrica: ${formatGeminiError(err)}`;
+      }
+    } else if (intent === 'clean_storage') {
+      try {
+        const { cleanStorageAndResume } = await import('./athenaOrchestration.ts');
+        const out = cleanStorageAndResume();
+        finalReplyText =
+          responseModality === 'voice'
+            ? out.message
+            : `[LIMPEZA DE ARMAZENAMENTO & RETOMADA · ATHENA]\n• Arquivos removidos: ${out.filesRemoved}\n• Espaço liberado: ${(out.bytesFreed / (1024 * 1024)).toFixed(1)} MB\n• Uso atual do disco: ${out.currentDiskUsageMb} MB / ${out.maxStorageMb} MB\n• Fábrica retomada: ${out.factoryResumed ? 'SIM (ativo)' : 'pausada'}\n\n${out.message}`;
+        structured.suggestedActions = [
+          {
+            label: 'Executar 1 Ciclo Agora',
+            actionType: 'orchestrate_all',
+          },
+          {
+            label: 'Painel Geral',
+            actionType: 'navigate',
+            targetView: 'dashboard',
+          },
+          ...(structured.suggestedActions ?? []).slice(0, 1),
+        ];
+      } catch (err) {
+        finalReplyText = `Falha na limpeza de armazenamento: ${formatGeminiError(err)}`;
+      }
+    } else if (intent === 'self_heal') {
+      try {
+        const { selfHealAgent } = await import('./athenaOrchestration.ts');
+        const targetAgent = resolveAgentByIdentifier(structured.targetAgentId || combinedUserText);
+        const agentName = targetAgent?.name || structured.targetAgentId || 'RADAR';
+        const out = await selfHealAgent(agentName);
+        finalReplyText =
+          responseModality === 'voice'
+            ? out.message
+            : `[AUTO-RECUPERAÇÃO DE AGENTE · ATHENA]\n• Agente: ${out.agentName}\n• Versão: v${out.version}${out.promotedVersion ? ` (promovido para v${out.promotedVersion})` : ''}\n• Parecer Sandbox: ${out.testNotes ?? 'Aprovado'}\n\n${out.message}`;
+        structured.suggestedActions = [
+          {
+            label: 'Ver Central de Agentes',
+            actionType: 'navigate',
+            targetView: 'agents',
+          },
+          {
+            label: 'Executar 1 Ciclo Agora',
+            actionType: 'orchestrate_all',
+          },
+          ...(structured.suggestedActions ?? []).slice(0, 1),
+        ];
+      } catch (err) {
+        finalReplyText = `Falha na auto-recuperação do agente: ${formatGeminiError(err)}`;
+      }
     } else if (intent === 'analyze_only') {
       const latest = storage.getState().videos[0];
       if (!latest) {
@@ -2267,7 +2408,7 @@ Responda em português brasileiro.`,
         finalReplyText =
           responseModality === 'voice'
             ? 'Para refinar um agente de IA usando a memória do estúdio, autorize primeiro a Memória Virtual no botão do painel.'
-            : 'Refinamento bloqueado: autorize primeiro a **Memória Virtual** no painel Hermes ou em Configurações para que eu possa ler o histórico de desempenho e calibrar o agente com segurança.';
+            : 'Refinamento bloqueado: autorize primeiro a **Memória Virtual** no painel Athena ou em Configurações para que eu possa ler o histórico de desempenho e calibrar o agente com segurança.';
       } else {
         const targetAgent = resolveAgentByIdentifier(structured.targetAgentId || combinedUserText);
         if (!targetAgent) {
@@ -2447,7 +2588,7 @@ Responda em português brasileiro.`,
             speechScript,
             voiceName,
             wavOutPath,
-            'Diretor de estúdio criativo brasileiro respondendo por mensagem de voz com clareza, energia e naturalidade'
+            'Diretora de estúdio criativo brasileiro respondendo por mensagem de voz com clareza, autoridade técnica e energia envolvente'
           );
           if (ok) {
             responseAudioUrl = `/api/media/voice/${wavFilename}`;

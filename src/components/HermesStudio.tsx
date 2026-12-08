@@ -599,7 +599,7 @@ export function HermesStudio({
       setInputText('');
       clearSelectedImage();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Falha ao enviar áudio para Hermes.');
+      setErrorMsg(err instanceof Error ? err.message : 'Falha ao enviar áudio para Athena.');
     } finally {
       setIsSending(false);
     }
@@ -901,7 +901,7 @@ export function HermesStudio({
       clearSelectedImage();
       setShowSuggestionsPanel(false);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Falha ao enviar mensagem para Hermes.');
+      setErrorMsg(err instanceof Error ? err.message : 'Falha ao enviar mensagem para Athena.');
     } finally {
       setIsSending(false);
     }
@@ -944,17 +944,17 @@ export function HermesStudio({
           <div className="w-10 h-10 rounded-lg border border-white/15 overflow-hidden shrink-0 bg-[#090B0F]">
             <img
               src="/src/assets/images/hermes_studio_emblem_1795747133596.jpg"
-              alt="Emblema do Estúdio Hermes"
+              alt="Emblema do Estúdio Athena"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
           </div>
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-white truncate">
-              Estúdio Criativo Hermes
+              Estúdio Criativo Athena
             </h2>
             <p className="text-xs text-slate-400 truncate">
-              Diretor de Produção · Voz ao Vivo (com interrupção) · WhatsApp · Texto & Visão
+              Diretora de Produção · Voz ao Vivo (com interrupção) · WhatsApp · Texto & Visão
             </p>
           </div>
         </div>
@@ -964,7 +964,7 @@ export function HermesStudio({
             type="button"
             disabled={togglingMemoryAuth}
             onClick={handleToggleVirtualMemory}
-            title="Autorizar ou bloquear acesso do Hermes à memória virtual, eventos do dia e refinamento de agentes"
+            title="Autorizar ou bloquear acesso da Athena à memória virtual, eventos do dia e refinamento de agentes"
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               virtualMemoryAuthorized
                 ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
@@ -1045,8 +1045,8 @@ export function HermesStudio({
                 <p className="text-xs font-semibold text-white">
                   {liveStatus === 'connecting' && 'Conectando chamada ao vivo...'}
                   {liveStatus === 'listening' && 'Escutando em tempo real · pode falar ou interromper quando quiser'}
-                  {liveStatus === 'speaking' && 'Hermes falando ao vivo · fale para interromper naturalmente'}
-                  {liveStatus === 'interrupted' && 'Interrupção detectada · Hermes ouvindo você agora'}
+                  {liveStatus === 'speaking' && 'Athena falando ao vivo · fale para interromper naturalmente'}
+                  {liveStatus === 'interrupted' && 'Interrupção detectada · Athena ouvindo você agora'}
                 </p>
               </div>
             </div>
@@ -1095,7 +1095,7 @@ export function HermesStudio({
               )}
               {liveHermesTranscript && (
                 <div className="rounded-lg border border-cyan-500/25 bg-[#111927] px-3 py-2 text-cyan-100">
-                  <span className="font-mono text-[10px] text-cyan-400 block mb-0.5">HERMES AO VIVO</span>
+                  <span className="font-mono text-[10px] text-cyan-400 block mb-0.5">ATHENA AO VIVO</span>
                   <span>{liveHermesTranscript}</span>
                 </div>
               )}
@@ -1110,7 +1110,7 @@ export function HermesStudio({
           <div className="rounded-xl border border-cyan-500/35 bg-[#161C28]/90 p-5 space-y-3 text-slate-200 max-w-2xl mx-auto shadow-lg">
             <div className="flex items-center gap-2 text-cyan-400 font-semibold text-sm">
               <Sparkles className="w-4 h-4" />
-              <span>Olá! Sou o Hermes, Diretor de Produção do Estúdio GTA 6 Dark</span>
+              <span>Olá! Sou a Athena, Diretora de Produção do Estúdio GTA 6 Dark</span>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
               Envie texto para respostas estruturadas, grave um áudio pelo botão de voz estilo WhatsApp para receber resposta em áudio, ou anexe uma imagem/frame para análise visual avançada.
@@ -1149,7 +1149,7 @@ export function HermesStudio({
                 <div className="flex items-center justify-between gap-6 text-[11px] font-mono text-slate-400">
                   <div className="flex items-center gap-2">
                     <span className={msg.role === 'hermes' ? 'text-cyan-400 font-medium' : ''}>
-                      {msg.role === 'hermes' ? 'HERMES · Diretor de Produção' : 'Operador'}
+                      {msg.role === 'hermes' ? 'ATHENA · Diretora de Produção' : 'Operador'}
                     </span>
                     {msg.role === 'hermes' && (
                       <button
@@ -1193,11 +1193,11 @@ export function HermesStudio({
                   />
                 )}
 
-                {/* Hermes's synthesized audio response (only when user spoke in voice) */}
+                {/* Athena's synthesized audio response (only when user spoke in voice) */}
                 {isVoiceReply && msg.responseAudioUrl && (
                   <VoiceNotePlayer
                     src={msg.responseAudioUrl}
-                    label="Resposta em voz do Hermes"
+                    label="Resposta em voz da Athena"
                     accent="cyan"
                     autoPlay={isLatest}
                   />
@@ -1234,7 +1234,7 @@ export function HermesStudio({
                 {msg.pipelineStages && msg.pipelineStages.length > 0 && (
                   <div className="rounded-lg border border-white/10 bg-[#0D131D] p-3.5 space-y-2.5">
                     <p className="text-xs font-semibold text-cyan-400 font-mono">
-                      FLUXO HERMES · PROCURAR → ANALISAR → CORTAR → ENTREGAR
+                      FLUXO ATHENA · PROCURAR → ANALISAR → CORTAR → ENTREGAR
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                       {msg.pipelineStages.map((st) => {
@@ -1425,7 +1425,7 @@ export function HermesStudio({
         {isSending && (
           <div className="flex items-center gap-2 text-xs text-cyan-400 font-mono">
             <Loader2 className="w-4 h-4 animate-spin" />
-            <span>Hermes processando entrada multimodal...</span>
+            <span>Athena processando entrada multimodal...</span>
           </div>
         )}
         <div ref={messagesEndRef} />
@@ -1531,7 +1531,7 @@ export function HermesStudio({
                 ))}
               </div>
               <span className="text-[11px] text-emerald-300 hidden md:inline whitespace-nowrap">
-                Gravando voz (Hermes responderá em áudio)
+                Gravando voz (Athena responderá em áudio)
               </span>
             </div>
 
@@ -1692,7 +1692,7 @@ export function HermesStudio({
                   <Film className="w-8 h-8 text-slate-600 mx-auto" />
                   <p className="text-sm text-slate-400">Nenhum corte gerado ainda.</p>
                   <p className="text-xs text-slate-500">
-                    Use o fluxo do Hermes ou envie um vídeo para produzir Shorts 9:16.
+                    Use o fluxo da Athena ou envie um vídeo para produzir Shorts 9:16.
                   </p>
                 </div>
               ) : (

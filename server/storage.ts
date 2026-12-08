@@ -399,11 +399,15 @@ export class FactoryStorage {
                 ? def.model
                 : found.model;
             const fixedInstruction =
-              typeof found.systemInstruction === 'string'
-                ? found.systemInstruction.replace(/GTA 6 DARK FACTORY/g, 'FÁBRICA DE CORTES GTA 6 DARK')
-                : found.systemInstruction;
+              def.id === 'HERMES'
+                ? def.systemInstruction
+                : typeof found.systemInstruction === 'string'
+                  ? found.systemInstruction.replace(/GTA 6 DARK FACTORY/g, 'FÁBRICA DE CORTES GTA 6 DARK')
+                  : found.systemInstruction;
             return {
               ...found,
+              name: def.id === 'HERMES' ? 'ATHENA' : found.name,
+              role: def.id === 'HERMES' ? def.role : found.role,
               status: found.status === 'active' || found.status === 'testing' ? 'idle' : found.status,
               model: fixedModel,
               systemInstruction: fixedInstruction,
@@ -560,7 +564,10 @@ export class FactoryStorage {
 
   // Agents & Logs
   getAgent(agentId: string): AgentProfile | undefined {
-    return this.state.agents.find((a) => a.id === agentId);
+    const q = agentId.trim().toUpperCase();
+    return this.state.agents.find(
+      (a) => a.id.toUpperCase() === q || a.name.toUpperCase() === q || (q === 'ATHENA' && a.id === 'HERMES')
+    );
   }
 
   upsertAgent(agent: AgentProfile) {
