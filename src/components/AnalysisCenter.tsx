@@ -55,6 +55,15 @@ export function AnalysisCenter({
         endSec: evt.endSec,
         transcript: evt.dialogueTranscript || evt.visualDescription,
         visualSummary: evt.visualDescription,
+        dynamicEditing: true,
+        fastTransitions: true,
+        coloredSubtitles: true,
+        soundtrackMood: db.settings.defaultSoundtrackMood ?? 'phonk_intense',
+        narrationEnabled: db.settings.alwaysUseAiNarration ?? true,
+        narrationText:
+          evt.narrationCue || evt.reactionCue || evt.suggestedHook || evt.visualDescription,
+        tensionScore: evt.tensionScore,
+        reactionText: evt.reactionCue || evt.suggestedHook || evt.title,
         captions: [
           {
             id: `cap-${Date.now()}`,
@@ -134,7 +143,7 @@ export function AnalysisCenter({
           <button
             type="button"
             disabled={isBusy}
-            onClick={() => onRunPipeline(activeVideo.id, false)}
+            onClick={() => onRunPipeline(activeVideo.id, db.settings.alwaysUseAiNarration ?? true)}
             className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg bg-cyan-500 text-slate-950 text-xs font-semibold hover:bg-cyan-400 disabled:opacity-50 whitespace-nowrap cursor-pointer"
           >
             <Play className="w-3.5 h-3.5" />
@@ -261,6 +270,22 @@ export function AnalysisCenter({
                     </span>
                     <span className="text-slate-500">·</span>
                     <span className="text-slate-300">{categoryLabel(evt.category)}</span>
+                    {typeof evt.tensionScore === 'number' && (
+                      <>
+                        <span className="text-slate-500">·</span>
+                        <span className="text-amber-300 tabular-nums">
+                          Tensão {evt.tensionScore}/100
+                        </span>
+                      </>
+                    )}
+                    {typeof evt.relevanceScore === 'number' && (
+                      <>
+                        <span className="text-slate-500">·</span>
+                        <span className="text-slate-300 tabular-nums">
+                          Relevância {evt.relevanceScore}/100
+                        </span>
+                      </>
+                    )}
                     {evt.recommendedForCut && (
                       <>
                         <span className="text-slate-500">·</span>
@@ -270,6 +295,22 @@ export function AnalysisCenter({
                   </div>
                   <h4 className="text-sm font-semibold text-white">{evt.title}</h4>
                   <p className="text-xs text-slate-300 leading-relaxed">{evt.visualDescription}</p>
+                  {evt.reactionCue && (
+                    <p className="text-xs text-cyan-300">
+                      Reação sugerida (topo 9:16): “{evt.reactionCue}”
+                    </p>
+                  )}
+                  {evt.narrationCue && (
+                    <p className="text-xs text-emerald-300/90">
+                      Narração por IA sugerida: “{evt.narrationCue}”
+                    </p>
+                  )}
+                  {evt.fairUseReason && (
+                    <p className="text-[11px] text-slate-400 font-mono">
+                      Uso aceitável ({evt.fairUseEligible === false ? 'revisar' : 'elegível'}):{' '}
+                      {evt.fairUseReason}
+                    </p>
+                  )}
                   {evt.dialogueTranscript && (
                     <p className="text-xs text-slate-400 italic">
                       “{evt.dialogueTranscript}”

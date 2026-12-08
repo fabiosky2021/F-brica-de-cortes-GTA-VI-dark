@@ -24,6 +24,114 @@ function cleanExternalText(value: unknown, maxLen = 220): string {
     .slice(0, maxLen);
 }
 
+export type MonitoredFranchise =
+  | 'GTA 6'
+  | "Marvel's Wolverine"
+  | 'Death Stranding 2'
+  | 'Phantom Blade Zero'
+  | 'Street Fighter (Live-Action)';
+
+export const MONITORED_FRANCHISES: readonly MonitoredFranchise[] = [
+  'GTA 6',
+  "Marvel's Wolverine",
+  'Death Stranding 2',
+  'Phantom Blade Zero',
+  'Street Fighter (Live-Action)',
+] as const;
+
+const OLDER_OR_UNLISTED_PATTERNS = [
+  /\b(gta\s*(5|v|4|iv|3|iii)|grand\s*theft\s*auto\s*(5|v|4|iv|san\s*andreas|liberty\s*city|chinatown)|gta\s*online)\b/i,
+  /\b(red\s*dead|cyberpunk|elden\s*ring|fortnite|minecraft|valorant|call\s*of\s*duty|warzone|fifa|ea\s*fc|spider-?man|god\s*of\s*war|resident\s*evil|witcher|starfield|hollow\s*knight)\b/i,
+  /\b(street\s*fighter\s*(6|vi|5|v|4|iv|ii|2|iii|3|alpha|ex|zero))\b/i,
+];
+
+export function classifyMonitoredContent(
+  title?: unknown,
+  description?: unknown,
+  subjects?: unknown
+): MonitoredFranchise | null {
+  const parts: string[] = [];
+  const collect = (v: unknown) => {
+    if (typeof v === 'string') parts.push(v);
+    else if (Array.isArray(v)) {
+      for (const item of v) {
+        if (typeof item === 'string') parts.push(item);
+      }
+    }
+  };
+  collect(title);
+  collect(description);
+  collect(subjects);
+  const text = parts.join(' ').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+
+  // Explicitly exclude older titles / unlisted franchises unless paired directly with GTA 6 or live-action
+  const isGta6 = /\b(gta\s*(6|vi)|grand\s*theft\s*auto\s*(6|vi)|leonida)\b/i.test(text);
+  const isWolverine =
+    /\b(marvel'?s\s*wolverine|wolverine\s*(ps5|insomniac|gameplay|trailer|game))\b/i.test(text);
+  const isDs2 = /\b(death\s*stranding\s*(2|ii)|on\s*the\s*beach)\b/i.test(text);
+  const isPhantomBladeZero = /\b(phantom\s*blade\s*(zero|0))\b/i.test(text);
+  const isStreetFighterLiveAction =
+    /\bstreet\s*fighter\b/i.test(text) &&
+    /\b(live[\s-]*action|movie|filme|film|cinema|cast|elenco|teaser|trailer)\b/i.test(text) &&
+    !/\b(street\s*fighter\s*(6|vi|5|v|4|iv|ii|2|iii|3|alpha))\b/i.test(text);
+
+  if (isGta6) return 'GTA 6';
+  if (isWolverine) return "Marvel's Wolverine";
+  if (isDs2) return 'Death Stranding 2';
+  if (isPhantomBladeZero) return 'Phantom Blade Zero';
+  if (isStreetFighterLiveAction) return 'Street Fighter (Live-Action)';
+
+  if (OLDER_OR_UNLISTED_PATTERNS.some((rx) => rx.test(text))) {
+    return null;
+  }
+  return null;
+}
+
+export function validateMonitoredRadarQuery(rawQuery?: string): {
+  query: string;
+  franchise: MonitoredFranchise | null;
+} {
+  const trimmed = (rawQuery || '').trim();
+  if (!trimmed) {
+    return { query: 'GTA 6 gameplay live', franchise: 'GTA 6' };
+  }
+  const matched = classifyMonitoredContent(trimmed);
+  if (matched) {
+    return { query: trimmed, franchise: matched };
+  }
+  if (OLDER_OR_UNLISTED_PATTERNS.some((rx) => rx.test(trimmed))) {
+    throw new Error(
+      "Restrição de Monitoramento: o RADAR monitora exclusivamente GTA 6, Marvel's Wolverine, Death Stranding 2, Phantom Blade Zero e o live-action de Street Fighter. Jogos antigos ou não listados estão bloqueados."
+    );
+  }
+  throw new Error(
+    "Consulta fora do escopo permitido. Monitore exclusivamente: GTA 6, Marvel's Wolverine, Death Stranding 2, Phantom Blade Zero ou Street Fighter (live-action)."
+  );
+}
+
+export function computeTrendMomentumScore(params: {
+  isLive?: boolean;
+  durationSec?: number;
+  publishedAt?: string;
+  title?: string;
+  franchise?: MonitoredFranchise | null;
+}): number {
+  let score = 48;
+  if (params.franchise) score += 16;
+  if (params.isLive) score += 18;
+  if ((params.durationSec ?? 0) >= 600) score += 10;
+  if (/\b(trailer|gameplay|live|reveal|reaction|breakdowns?|live[\s-]*action|boss|pvp)\b/i.test(params.title || '')) {
+    score += 8;
+  }
+  if (params.publishedAt) {
+    const ageHours = (Date.now() - new Date(params.publishedAt).getTime()) / (1000 * 60 * 60);
+    if (Number.isFinite(ageHours) && ageHours >= 0 && ageHours <= 72) score += 8;
+    else if (Number.isFinite(ageHours) && ageHours <= 24 * 14) score += 4;
+  }
+  return Math.max(0, Math.min(100, Math.round(score)));
+}
+
 export function formatDurationText(totalSeconds: number, isLive = false): string {
   if (isLive) return 'AO VIVO';
   if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return '--:--';
@@ -165,7 +273,8 @@ export async function searchGta6YouTubeVideos(params: {
     );
   }
 
-  const queryUsed = params.query?.trim() || 'GTA 6 gameplay live';
+  const validated = validateMonitoredRadarQuery(params.query || 'GTA 6 gameplay live');
+  const queryUsed = validated.query;
   const maxResults = Math.max(1, Math.min(15, params.maxResults ?? 8));
   const liveQuery =
     queryUsed
@@ -197,10 +306,20 @@ export async function searchGta6YouTubeVideos(params: {
   liveSearchUrl.searchParams.set('maxResults', '4');
   liveSearchUrl.searchParams.set('key', apiKey);
 
-  const [generalRes, ccSettled, liveSettled] = await Promise.all([
+  const longVodSearchUrl = new URL('https://www.googleapis.com/youtube/v3/search');
+  longVodSearchUrl.searchParams.set('part', 'snippet');
+  longVodSearchUrl.searchParams.set('type', 'video');
+  longVodSearchUrl.searchParams.set('videoDuration', 'long');
+  longVodSearchUrl.searchParams.set('order', 'relevance');
+  longVodSearchUrl.searchParams.set('q', `${liveQuery} gameplay`);
+  longVodSearchUrl.searchParams.set('maxResults', '4');
+  longVodSearchUrl.searchParams.set('key', apiKey);
+
+  const [generalRes, ccSettled, liveSettled, longVodSettled] = await Promise.all([
     fetch(generalSearchUrl, { signal: AbortSignal.timeout(15000) }),
     fetch(ccSearchUrl, { signal: AbortSignal.timeout(15000) }).catch(() => null),
     fetch(liveSearchUrl, { signal: AbortSignal.timeout(15000) }).catch(() => null),
+    fetch(longVodSearchUrl, { signal: AbortSignal.timeout(15000) }).catch(() => null),
   ]);
 
   const searchJson = (await generalRes.json()) as YouTubeSearchResponse;
@@ -220,12 +339,18 @@ export async function searchGta6YouTubeVideos(params: {
     liveItems = liveJson.items ?? [];
   }
 
+  let longVodItems: NonNullable<YouTubeSearchResponse['items']> = [];
+  if (longVodSettled && longVodSettled.ok) {
+    const longJson = (await longVodSettled.json().catch(() => ({}))) as YouTubeSearchResponse;
+    longVodItems = longJson.items ?? [];
+  }
+
   const seenInBatch = new Set<string>();
   const uniqueIds: string[] = [];
   let skippedDuplicates = 0;
 
-  // Prioritize YouTube CC-BY candidates & active live broadcasts first, then general results
-  for (const item of [...ccItems, ...liveItems, ...(searchJson.items ?? [])]) {
+  // Prioritize YouTube CC-BY candidates, active live broadcasts, and long VOD streams first
+  for (const item of [...ccItems, ...liveItems, ...longVodItems, ...(searchJson.items ?? [])]) {
     const vid = item.id?.videoId;
     if (!vid) continue;
     if (seenInBatch.has(vid)) {
@@ -239,7 +364,7 @@ export async function searchGta6YouTubeVideos(params: {
     uniqueIds.push(vid);
   }
 
-  const cappedIds = uniqueIds.slice(0, maxResults + 4);
+  const cappedIds = uniqueIds.slice(0, maxResults + 6);
   if (cappedIds.length === 0) {
     return { results: [], skippedDuplicates, liveCount: 0, queryUsed };
   }
@@ -260,8 +385,11 @@ export async function searchGta6YouTubeVideos(params: {
   const now = new Date().toISOString();
   const results: RadarResult[] = (videosJson.items ?? [])
     .filter((v) => Boolean(v.id))
-    .map((v) => {
+    .map((v): RadarResult | null => {
       const id = v.id!;
+      const title = cleanExternalText(v.snippet?.title, 180) || 'Sem título';
+      const franchise = classifyMonitoredContent(title, v.snippet?.channelTitle);
+      if (!franchise) return null;
       const isLive =
         v.snippet?.liveBroadcastContent === 'live' ||
         Boolean(v.liveStreamingDetails?.actualStartTime && !v.liveStreamingDetails?.actualEndTime);
@@ -269,11 +397,12 @@ export async function searchGta6YouTubeVideos(params: {
       const dur = parseIso8601Duration(v.contentDetails?.duration, isLive);
       const durationText = isUpcoming && !isLive ? 'AGENDADA' : dur.formatted;
       const ytLicense = v.status?.license === 'creativeCommon' ? 'YouTube Creative Commons (CC BY)' : 'YouTube Standard License';
+      const publishedAt = v.snippet?.publishedAt ?? now;
       return {
         id,
-        title: cleanExternalText(v.snippet?.title, 180) || 'Sem título',
+        title,
         channelTitle: cleanExternalText(v.snippet?.channelTitle, 120) || 'Canal desconhecido',
-        publishedAt: v.snippet?.publishedAt ?? now,
+        publishedAt,
         durationText,
         durationSec: dur.seconds,
         url: `https://www.youtube.com/watch?v=${id}`,
@@ -287,18 +416,34 @@ export async function searchGta6YouTubeVideos(params: {
         mediaAccessStatus: 'youtube_link_only_requires_authorized_upload',
         accessNotice:
           v.status?.license === 'creativeCommon'
-            ? 'YouTube CC-BY identificado via API oficial. Sem extração automática de stream (DRM/termos preservados); acione CONTATO para solicitar link espelho direto ou envie o arquivo autorizado.'
+            ? `YouTube CC-BY [${franchise}] identificado via API oficial. Sem extração automática de stream (DRM/termos preservados); acione CONTATO ou envie arquivo autorizado.`
             : isLive
-              ? 'Transmissão AO VIVO identificada via YouTube Data API v3. Requer autorização via CONTATO ou envio autorizado.'
-              : 'Descoberto via YouTube Data API v3. Download direto bloqueado por política sem DRM bypass; acione CONTATO ou forneça licença documental.',
+              ? `Transmissão AO VIVO [${franchise}] identificada via YouTube Data API v3. Requer autorização via CONTATO ou envio autorizado.`
+              : `Descoberto via YouTube Data API v3 [${franchise}]. Download direto bloqueado por política sem DRM bypass; acione CONTATO ou forneça licença documental.`,
         foundAt: now,
         rightsAuditStatus: 'pending_review',
         acquisitionStatus: 'permission_pending',
         contactRecord: null,
+        longGameplaySuitable: isLive || dur.seconds >= 300,
+        isLongBroadcast: isLive || dur.seconds >= 600,
+        monitoredFranchise: franchise,
+        trendMomentumScore: computeTrendMomentumScore({
+          isLive,
+          durationSec: dur.seconds,
+          publishedAt,
+          title,
+          franchise,
+        }),
       };
-    });
+    })
+    .filter((item): item is RadarResult => item !== null);
 
-  results.sort((a, b) => Number(b.isLive) - Number(a.isLive));
+  results.sort((a, b) => {
+    const liveDiff =
+      Number(Boolean(b.isLive || b.isLongBroadcast)) - Number(Boolean(a.isLive || a.isLongBroadcast));
+    if (liveDiff !== 0) return liveDiff;
+    return (b.trendMomentumScore ?? 0) - (a.trendMomentumScore ?? 0);
+  });
   const liveCount = results.filter((r) => r.isLive).length;
 
   return { results, skippedDuplicates, liveCount, queryUsed };
@@ -396,14 +541,14 @@ function firstString(val: string | string[] | undefined, fallback = ''): string 
 
 function scoreArchiveVideoCandidate(title: string, query: string): number {
   const t = title.toLowerCase();
+  const franchise = classifyMonitoredContent(title);
   const qWords = query
     .toLowerCase()
     .split(/\s+/)
     .filter((w) => w.length >= 2);
-  let score = 50;
-  if (/\bgta\s*(6|vi)\b/i.test(t) || /\bgrand theft auto\s*(6|vi)\b/i.test(t)) score += 35;
-  if (/\bgameplay\b|\bfree roam\b|\bvice city\b/i.test(t)) score += 15;
-  if (/\bgta\b|\bgrand theft auto\b/i.test(t)) score += 10;
+  let score = franchise ? 65 : 25;
+  if (franchise === 'GTA 6') score += 20;
+  if (/\bgameplay\b|\btrailer\b|\blive[\s-]*action\b/i.test(t)) score += 10;
   for (const w of qWords) {
     if (t.includes(w)) score += 4;
   }
@@ -412,8 +557,8 @@ function scoreArchiveVideoCandidate(title: string, query: string): number {
 
 /**
  * Conector Autônomo Real: Internet Archive (archive.org)
- * Busca vídeos públicos GTA 6 / GTA VI / Grand Theft Auto com licença aberta verificável.
- * Verifica arquivos MP4/WebM/MKV reais via /metadata/<identifier> sem inventar links.
+ * Busca vídeos públicos exclusivamente dos títulos monitorados (GTA 6, Marvel's Wolverine,
+ * Death Stranding 2, Phantom Blade Zero e Street Fighter live-action) com licença aberta verificável.
  */
 export async function searchInternetArchiveGtaVideos(params?: {
   query?: string;
@@ -424,7 +569,8 @@ export async function searchInternetArchiveGtaVideos(params?: {
   skippedDuplicates: number;
   queryUsed: string;
 }> {
-  const rawQuery = (params?.query || '').trim();
+  const validated = validateMonitoredRadarQuery(params?.query || 'GTA 6 gameplay');
+  const rawQuery = validated.query;
   const sanitizedTerms = rawQuery
     .replace(/[^a-zA-Z0-9\s-]/g, ' ')
     .replace(/\b(live|ao vivo|no commentary|walkthrough|4k|60fps)\b/gi, ' ')
@@ -434,7 +580,7 @@ export async function searchInternetArchiveGtaVideos(params?: {
   const searchExpression =
     sanitizedTerms && !/^(gta\s*(6|vi))$/i.test(sanitizedTerms)
       ? `mediatype:movies AND (${sanitizedTerms.split(' ').map((w) => `"${w}"`).join(' AND ')}) AND (licenseurl:*creativecommons* OR licenseurl:*publicdomain*)`
-      : `mediatype:movies AND ("GTA 6" OR "GTA VI" OR "Grand Theft Auto") AND (licenseurl:*creativecommons* OR licenseurl:*publicdomain*)`;
+      : `mediatype:movies AND ("GTA 6" OR "GTA VI" OR "Grand Theft Auto VI" OR "Wolverine" OR "Death Stranding 2" OR "Phantom Blade Zero" OR "Street Fighter") AND (licenseurl:*creativecommons* OR licenseurl:*publicdomain*)`;
 
   const rows = Math.max(4, Math.min(20, params?.rows ?? 12));
   const searchUrl = new URL('https://archive.org/advancedsearch.php');
@@ -536,6 +682,10 @@ export async function searchInternetArchiveGtaVideos(params?: {
       const directMediaUrl = `https://archive.org/download/${encodeURIComponent(identifier)}/${encodedFilePath}`;
       const durationSec = Math.round((Number(chosenFile.length) || 0) * 100) / 100;
       const title = cleanExternalText(firstString(meta.title, identifier), 180) || identifier;
+      const franchise = classifyMonitoredContent(title, meta.description, meta.subject);
+      if (!franchise) {
+        continue; // Enforce strict monitored franchise allowlist (exclude older/unlisted games)
+      }
       const mismatch = detectNonGameplayOrAiContent(title, meta.description, meta.subject);
 
       const channelTitle =
@@ -564,10 +714,10 @@ export async function searchInternetArchiveGtaVideos(params?: {
           : ('permission_pending' as const);
 
       const accessNotice = mismatch.isMismatch
-        ? `Fonte rejeitada pelo RADAR: metadados oficiais indicam ${mismatch.matchedTerm} e não filmagem de gameplay real de GTA VI (rejected_content_mismatch).`
+        ? `Fonte rejeitada pelo RADAR: metadados oficiais indicam ${mismatch.matchedTerm} (${franchise}).`
         : isPermissive
-          ? `Fonte pública Internet Archive com licença declarada [${licenseShort}]. Pronta para auditoria do VERIFICADOR e download legal via AQUISIÇÃO.`
-          : `Fonte Internet Archive com licença restrita/não compatível [${licenseShort}]. Requer permissão expressa antes do uso.`;
+          ? `Fonte pública Internet Archive [${franchise}] com licença declarada [${licenseShort}]. Pronta para auditoria do VERIFICADOR e download legal via AQUISIÇÃO.`
+          : `Fonte Internet Archive [${franchise}] com licença restrita/não compatível [${licenseShort}]. Requer permissão expressa antes do uso.`;
 
       results.push({
         id: sourceId,
@@ -592,6 +742,17 @@ export async function searchInternetArchiveGtaVideos(params?: {
         contactRecord: null,
         commercialViabilityScore: mismatch.isMismatch ? 0 : scoreArchiveVideoCandidate(title, rawQuery),
         longGameplaySuitable: !mismatch.isMismatch && durationSec >= 30,
+        isLongBroadcast: !mismatch.isMismatch && durationSec >= 600,
+        monitoredFranchise: franchise,
+        trendMomentumScore: mismatch.isMismatch
+          ? 0
+          : computeTrendMomentumScore({
+              isLive: false,
+              durationSec,
+              publishedAt,
+              title,
+              franchise,
+            }),
       });
     } catch {
       // Skip malformed item metadata gracefully without failing batch
@@ -692,10 +853,8 @@ export async function searchWikimediaCommonsVideos(params?: {
     );
     const isPermissive = isPermissiveOpenLicenseUrl(licenseUrl);
     const cleanTitle = cleanExternalText((page.title || '').replace(/^File:/i, ''), 180) || sourceId;
-    if (
-      /\bgta\b|\bgrand\s*theft\s*auto\b|\bvice\s*city\b/i.test(queryUsed) &&
-      !/\b(gta|grand[\s_-]*theft[\s_-]*auto|vice[\s_-]*city)\b/i.test(cleanTitle)
-    ) {
+    const franchise = classifyMonitoredContent(cleanTitle, queryUsed);
+    if (!franchise) {
       continue;
     }
     const artist = cleanExternalText(info.extmetadata?.Artist?.value || 'Wikimedia Commons Author', 120);
@@ -719,23 +878,34 @@ export async function searchWikimediaCommonsVideos(params?: {
         ? 'verified_open_license_downloadable'
         : 'license_incompatible_requires_permission',
       accessNotice: isPermissive
-        ? `Wikimedia Commons [${licenseShort}]. Pronta para auditoria do VERIFICADOR e aquisição legal.`
-        : `Wikimedia Commons [${licenseShort}]. Licença requer autorização ou substituição antes de corte comercial.`,
+        ? `Wikimedia Commons [${franchise} · ${licenseShort}]. Pronta para auditoria do VERIFICADOR e aquisição legal.`
+        : `Wikimedia Commons [${franchise} · ${licenseShort}]. Licença requer autorização ou substituição antes de corte comercial.`,
       foundAt: now,
       rightsAuditStatus: 'pending_review',
       acquisitionStatus: isPermissive ? 'not_acquired' : 'permission_pending',
       contactRecord: null,
+      longGameplaySuitable: durSec >= 30,
+      isLongBroadcast: durSec >= 600,
+      monitoredFranchise: franchise,
+      trendMomentumScore: computeTrendMomentumScore({
+        isLive: false,
+        durationSec: durSec,
+        publishedAt: cleanExternalText(info.extmetadata?.DateTimeOriginal?.value || now, 40) || now,
+        title: cleanTitle,
+        franchise,
+      }),
     });
   }
 
   return { results, skippedDuplicates, queryUsed };
 }
 
-const AUTONOMOUS_GTA_QUERIES = [
-  'GTA 6 gameplay',
-  'GTA VI Vice City',
-  'Grand Theft Auto VI',
-  'Grand Theft Auto gameplay',
+const AUTONOMOUS_MONITORED_QUERIES = [
+  'GTA 6 gameplay live',
+  'Marvels Wolverine gameplay trailer',
+  'Death Stranding 2 gameplay',
+  'Phantom Blade Zero gameplay',
+  'Street Fighter live action trailer',
 ];
 
 export async function discoverAutonomousSources(params?: {
@@ -746,14 +916,16 @@ export async function discoverAutonomousSources(params?: {
   results: RadarResult[];
   skippedDuplicates: number;
   liveCount: number;
+  longStreamsDetected: number;
   queryUsed: string;
   connectorNotes: string[];
   connectorErrors: string[];
 }> {
   const existingIds = params?.existingIds ?? new Set<string>();
-  const queryUsed =
+  const rawOrCycleQuery =
     params?.query?.trim() ||
-    AUTONOMOUS_GTA_QUERIES[(params?.cycleIndex ?? 0) % AUTONOMOUS_GTA_QUERIES.length];
+    AUTONOMOUS_MONITORED_QUERIES[(params?.cycleIndex ?? 0) % AUTONOMOUS_MONITORED_QUERIES.length];
+  const { query: queryUsed } = validateMonitoredRadarQuery(rawOrCycleQuery);
 
   const connectorNotes: string[] = [];
   const connectorErrors: string[] = [];
@@ -813,6 +985,11 @@ export async function discoverAutonomousSources(params?: {
     return true;
   });
 
+  const longStreamsDetected = unique.filter((r) => r.isLive || r.isLongBroadcast || r.durationSec >= 600).length;
+  if (longStreamsDetected > 0) {
+    connectorNotes.push(`Monitoramento de transmissões longas: ${longStreamsDetected} fonte(s) (>=10min/ao vivo)`);
+  }
+
   unique.sort((a, b) => {
     const aMismatch = a.mediaAccessStatus === 'rejected_content_mismatch' || a.rightsAuditStatus === 'rejected' ? 1 : 0;
     const bMismatch = b.mediaAccessStatus === 'rejected_content_mismatch' || b.rightsAuditStatus === 'rejected' ? 1 : 0;
@@ -835,13 +1012,14 @@ export async function discoverAutonomousSources(params?: {
       return aSize - bSize;
     }
 
-    return Number(b.isLive) - Number(a.isLive);
+    return Number(Boolean(b.isLive || b.isLongBroadcast)) - Number(Boolean(a.isLive || a.isLongBroadcast));
   });
 
   return {
     results: unique,
     skippedDuplicates,
     liveCount,
+    longStreamsDetected,
     queryUsed,
     connectorNotes,
     connectorErrors,

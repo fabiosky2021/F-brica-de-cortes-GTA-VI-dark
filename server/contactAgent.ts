@@ -934,17 +934,20 @@ export async function executeAutonomousRadarCycle(params?: {
             ? blockerNotes[0]
             : null;
 
-    const summaryText = `Ciclo autônomo (${cycleId}): ${sourcesSearched} fontes descobertas (${newSourcesFound} novas), ${sourcesAudited} verificadas (${sourcesVerified} licença aberta aprovada), ${sourcesAcquired} vídeo(s) adquirido(s) legalmente, ${contactsDispatched} rascunhos CONTATO preparados (SMTP exige confirmação).${blockedReason ? ` Aviso: ${blockedReason}` : ''}`;
+    const longStreamsDetected = discovery.longStreamsDetected;
+    const summaryText = `Ciclo autônomo (${cycleId}): ${sourcesSearched} fontes descobertas (${newSourcesFound} novas, ${longStreamsDetected} transmissão(ões) longa(s)/ao vivo), ${sourcesAudited} verificadas (${sourcesVerified} licença aberta aprovada), ${sourcesAcquired} vídeo(s) adquirido(s) legalmente, ${contactsDispatched} rascunhos CONTATO preparados (SMTP exige confirmação).${blockedReason ? ` Aviso: ${blockedReason}` : ''}`;
 
     storage.recordAgentRun('RADAR', cycleId, discovery.connectorNotes.join(' | ') || summaryText, 0, true, {
       sourcesSearched,
       newSourcesFound,
+      longStreamsDetected,
       queryUsed: discovery.queryUsed,
     });
 
     storage.recordAgentRun('HERMES', cycleId, summaryText, 0, true, {
       sourcesSearched,
       newSourcesFound,
+      longStreamsDetected,
       sourcesAudited,
       sourcesVerified,
       sourcesAcquired,
@@ -969,6 +972,7 @@ export async function executeAutonomousRadarCycle(params?: {
       timestamp: nowIso,
       sourcesSearched,
       newSourcesFound,
+      longStreamsDetected,
       sourcesAudited,
       sourcesVerified,
       sourcesAcquired,

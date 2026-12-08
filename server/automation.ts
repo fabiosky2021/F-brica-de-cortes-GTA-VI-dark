@@ -291,7 +291,7 @@ class FactoryAutomationManager {
       radarSourceId: source.id,
       strategy: 'MODO MIX INTELIGENTE',
       targetDurationSec: settings.targetShortDurationSec ?? 60,
-      enableNarration: Boolean(options?.enableNarration),
+      enableNarration: options?.enableNarration ?? settings.alwaysUseAiNarration ?? true,
       status: 'queued',
       stage: 'AGUARDANDO_PIPELINE',
       attempts: 0,

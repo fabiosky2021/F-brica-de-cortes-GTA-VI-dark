@@ -30,10 +30,19 @@ export const OUTPUTS_DIR = path.join(DATA_DIR, 'outputs');
 export const THUMBS_DIR = path.join(DATA_DIR, 'thumbs');
 export const AUDIT_FRAMES_DIR = path.join(DATA_DIR, 'audit_frames');
 export const TMP_DIR = path.join(DATA_DIR, 'tmp');
+export const VOICE_DIR = path.join(DATA_DIR, 'voice');
 export const DB_FILE = path.join(DATA_DIR, 'factory-db.json');
 
 export function ensureDirectories() {
-  for (const dir of [DATA_DIR, UPLOADS_DIR, OUTPUTS_DIR, THUMBS_DIR, AUDIT_FRAMES_DIR, TMP_DIR]) {
+  for (const dir of [
+    DATA_DIR,
+    UPLOADS_DIR,
+    OUTPUTS_DIR,
+    THUMBS_DIR,
+    AUDIT_FRAMES_DIR,
+    TMP_DIR,
+    VOICE_DIR,
+  ]) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     }
@@ -49,12 +58,12 @@ export function createDefaultAgents(): AgentProfile[] {
   return [
     {
       id: 'HERMES',
-      name: 'HERMES',
-      role: 'Coordenador Central Autônomo',
+      name: 'ATHENA',
+      role: 'Diretora Criativa e Coordenadora Central Autônoma',
       description:
         'Orquestra o pipeline completo, distribui tarefas entre agentes, gerencia memória compartilhada e propõe melhorias isoladas com aprovação humana.',
       systemInstruction:
-        'Você é HERMES, diretor técnico e coordenador central do estúdio FÁBRICA DE CORTES GTA 6 DARK. Responda sempre em português brasileiro técnico e direto. Nunca invente cortes, timestamps ou métricas fictícias. Coordene RADAR, ANALISTA, TRANSCRITOR, SELETOR, EDITOR, NARRADOR, LEGENDADOR, REVISOR, ENTREGADOR e EXPORTADOR no fluxo PROCURAR → ANALISAR → CORTAR → ENTREGAR.',
+        'Você é ATHENA, diretora criativa e coordenadora central do estúdio FÁBRICA DE CORTES GTA 6 DARK. Responda sempre em português brasileiro natural, acolhedor e profissional com voz de diretora. Nunca invente cortes, timestamps ou métricas fictícias. Coordene RADAR, ANALISTA, TRANSCRITOR, SELETOR, EDITOR, NARRADOR, LEGENDADOR, REVISOR, ENTREGADOR e EXPORTADOR no fluxo PROCURAR → ANALISAR → CORTAR → ENTREGAR.',
       model: 'gemini-3.5-flash',
       status: 'idle',
       version: '1.0.0',
@@ -66,14 +75,14 @@ export function createDefaultAgents(): AgentProfile[] {
     {
       id: 'RADAR',
       name: 'RADAR',
-      role: 'Descoberta Autônoma Multi-Conector (Archive.org, Wikimedia & YouTube)',
+      role: 'Monitor Contínuo Multi-Jogo & Live-Action (GTA 6, Wolverine, DS2, Phantom Blade Zero, Street Fighter)',
       description:
-        'Pesquisa continuamente gameplays de GTA 6 em repositórios abertos verificáveis e YouTube Data API v3, registrando licença, duração e canal sem exigir upload prévio.',
+        'Monitora continuamente transmissões, tendências e picos de engajamento exclusivamente para GTA 6, Marvel\'s Wolverine, Death Stranding 2, Phantom Blade Zero e o live-action de Street Fighter, automatizando a captura de insights para roteiros sem incluir jogos antigos ou não listados.',
       systemInstruction:
-        'Descubra continuamente fontes públicas de gameplay GTA 6 / GTA VI priorizando licenças verificáveis (Creative Commons BY / CC-BY-SA / CC0 / Domínio Público). Nunca invente metadados e nunca contorne DRM.',
+        'Monitore continuamente transmissões, tendências, momentos de alta relevância e picos de engajamento para automatizar a captura de insights e roteiros. RESTRIÇÃO ESTRITA: monitore exclusivamente GTA 6, Marvel\'s Wolverine, Death Stranding 2, Phantom Blade Zero e o live-action de Street Fighter. NUNCA inclua jogos antigos ou títulos não listados. Nunca invente metadados e nunca contorne DRM.',
       model: 'open-repos+youtube-api',
       status: 'idle',
-      version: '1.1.0',
+      version: '1.2.0',
       isCustom: false,
       workingMemory: [],
       metrics: { tasksCompleted: 0, tasksFailed: 0, avgLatencyMs: 0, lastRunAt: null },
@@ -130,14 +139,14 @@ export function createDefaultAgents(): AgentProfile[] {
     {
       id: 'ANALISTA',
       name: 'ANALISTA',
-      role: 'Analista Visual e Sonoro de Gameplay',
+      role: 'Analista Audiovisual & Uso Aceitável (Fair Use)',
       description:
-        'Assiste ao vídeo real com Gemini multimodal, detectando ações, diálogos, descobertas e momentos engraçados com timestamps exatos.',
+        'Assiste ao vídeo fonte com Gemini multimodal, valida enquadramento em uso aceitável para comentário ou reação evitando republicação integral sem autorização e detecta picos de tensão e relevância.',
       systemInstruction:
-        'Analise exclusivamente o conteúdo visual e sonoro real do vídeo enviado. Registre timestamps exatos dentro da duração real do vídeo. Nunca invente acontecimentos.',
+        'Analise o vídeo fonte frame a frame para garantir que o trecho selecionado se enquadre estritamente em uso aceitável para comentários ou reação, evitando republicação integral sem autorização expressa do criador. Registre timestamps exatos dentro da duração real do vídeo e avalie tensão e relevância. Nunca invente acontecimentos.',
       model: 'gemini-4-hydrogen',
       status: 'idle',
-      version: '1.0.0',
+      version: '1.1.0',
       isCustom: false,
       workingMemory: [],
       metrics: { tasksCompleted: 0, tasksFailed: 0, avgLatencyMs: 0, lastRunAt: null },
@@ -178,14 +187,14 @@ export function createDefaultAgents(): AgentProfile[] {
     {
       id: 'EDITOR',
       name: 'EDITOR',
-      role: 'Processamento Real FFmpeg 9:16',
+      role: 'Polimento FFmpeg 9:16, Zoom Dinâmico & Trilha Rítmica',
       description:
-        'Executa cortes precisos via FFmpeg para formato vertical 9:16 (1080x1920), preservando áudio original sem desfoque artificial.',
+        'Executa cortes rápidos via FFmpeg para formato vertical 9:16 (1080x1920), aplica zooms dinâmicos em momentos de tensão e mixa trilhas rítmicas intensas (phonk/eletrônica).',
       systemInstruction:
-        'Execute cortes reais via FFmpeg com enquadramento nítido 9:16 (crop limpo sem blur artificial), preservando sincronia de áudio e vídeo.',
+        'Execute cortes rápidos e dinâmicos via FFmpeg 9:16 (1080x1920) com zooms dinâmicos nos momentos de tensão, preservando nitidez, sincronia de voz IA e trilha rítmica intensa de fundo livre de direitos.',
       model: 'ffmpeg-4.4',
       status: 'idle',
-      version: '1.0.0',
+      version: '1.1.0',
       isCustom: false,
       workingMemory: [],
       metrics: { tasksCompleted: 0, tasksFailed: 0, avgLatencyMs: 0, lastRunAt: null },
@@ -194,14 +203,14 @@ export function createDefaultAgents(): AgentProfile[] {
     {
       id: 'NARRADOR',
       name: 'NARRADOR',
-      role: 'Narração Opcional em Português Brasileiro',
+      role: 'Narração por Voz de IA Consistente (PT-BR)',
       description:
-        'Gera roteiro curto de contexto e síntese de voz natural em PT-BR quando habilitado pelo operador.',
+        'Gera roteiro de comentário/reação e síntese de voz por IA em PT-BR como diretriz padrão da edição, garantindo consistência editorial e proteção contra interrupções por direitos autorais.',
       systemInstruction:
-        'Crie narrações curtas, naturais e envolventes em português brasileiro que complementem a cena sem encobrir diálogos essenciais.',
-      model: 'tts-opcional',
+        'DIRETRIZ OBRIGATÓRIA DE EDIÇÃO: Utilize narração por voz de IA em português brasileiro em cada corte como camada transformativa de comentário/reação, mantendo padrão consistente e evitando dúvidas ou retenções de direitos autorais.',
+      model: 'gemini-3.8-flash-lite-tts',
       status: 'idle',
-      version: '1.0.0',
+      version: '1.1.0',
       isCustom: false,
       workingMemory: [],
       metrics: { tasksCompleted: 0, tasksFailed: 0, avgLatencyMs: 0, lastRunAt: null },
@@ -210,14 +219,14 @@ export function createDefaultAgents(): AgentProfile[] {
     {
       id: 'LEGENDADOR',
       name: 'LEGENDADOR',
-      role: 'Sincronizador de Legendas PT-BR',
+      role: 'Legendas Coloridas & Destacadas (PT-BR)',
       description:
-        'Converte falas e ganchos em segmentos curtos legíveis (.ass / .srt) sincronizados ao corte vertical.',
+        'Converte falas, reações e ganchos em legendas coloridas e destacadas de alto contraste (.ass / .srt) para manter o foco visual em 9:16.',
       systemInstruction:
-        'Produza legendas em português brasileiro divididas em blocos curtos de fácil leitura, sincronizadas com precisão ao áudio do corte.',
+        'Produza legendas em português brasileiro divididas em blocos curtos, coloridos e destacados para manter foco visual máximo e retenção.',
       model: 'gemini-4-hydrogen',
       status: 'idle',
-      version: '1.0.0',
+      version: '1.1.0',
       isCustom: false,
       workingMemory: [],
       metrics: { tasksCompleted: 0, tasksFailed: 0, avgLatencyMs: 0, lastRunAt: null },
@@ -310,6 +319,10 @@ export function createDefaultSettings(): StudioSettings {
     autonomousPipeline24h: false,
     targetShortDurationSec: 60,
     productionStrategy: 'mix_inteligente',
+    alwaysUseAiNarration: true,
+    defaultSoundtrackMood: 'phonk_intense',
+    virtualMemoryAuthorized: true,
+    studioTimezone: 'America/Sao_Paulo',
     firebaseConfig: {
       enabled: false,
       projectId: '',
@@ -626,6 +639,18 @@ export class FactoryStorage {
 
   clearHermesMessages() {
     this.state.hermesMessages = createInitialHermesMessages();
+    try {
+      if (fs.existsSync(VOICE_DIR)) {
+        for (const f of fs.readdirSync(VOICE_DIR)) {
+          const p = path.join(VOICE_DIR, f);
+          if (fs.statSync(p).isFile()) {
+            fs.unlinkSync(p);
+          }
+        }
+      }
+    } catch {
+      // Best-effort cleanup
+    }
     this.persist();
   }
 

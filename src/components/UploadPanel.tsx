@@ -68,12 +68,14 @@ export function UploadPanel({
   const [selectedRadarSourceId, setSelectedRadarSourceId] = useState('');
   const [licenseReference, setLicenseReference] = useState('');
   const [authorized, setAuthorized] = useState(false);
-  const [enableNarration, setEnableNarration] = useState(false);
+  const [enableNarration, setEnableNarration] = useState(
+    () => db.settings.alwaysUseAiNarration ?? true
+  );
   const [uploading, setUploading] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [radarQuery, setRadarQuery] = useState('GTA 6 gameplay live');
+  const [radarQuery, setRadarQuery] = useState('GTA 6 gameplay trailer trends');
   const [radarBusy, setRadarBusy] = useState(false);
   const [cycleBusy, setCycleBusy] = useState(false);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
@@ -539,7 +541,9 @@ export function UploadPanel({
               onChange={(e) => setEnableNarration(e.target.checked)}
               className="w-4 h-4 accent-cyan-500"
             />
-            <span>Incluir narração opcional em PT-BR ao executar pipeline de 3 cortes</span>
+            <span>
+              Incluir narração por voz de IA em PT-BR (padrão anti-copyright no pipeline de 3 cortes)
+            </span>
           </label>
 
           <button
@@ -662,7 +666,9 @@ export function UploadPanel({
               <span>RADAR AUTÔNOMO, VERIFICADOR & AQUISIÇÃO LEGAL</span>
             </h3>
             <p className="text-xs text-slate-400">
-              Busca contínua em repositórios abertos (Archive.org, Wikimedia) e YouTube, validação de licença CC/PD, aquisição automática sem DRM bypass e contato controlado com criadores.
+              Monitoramento contínuo exclusivo de GTA 6, Marvel's Wolverine, Death Stranding 2,
+              Phantom Blade Zero e Street Fighter (Live-Action) para captura de tendências e picos
+              de audiência. Títulos antigos ou fora da lista são bloqueados automaticamente.
             </p>
           </div>
 
@@ -748,7 +754,7 @@ export function UploadPanel({
             type="text"
             value={radarQuery}
             onChange={(e) => setRadarQuery(e.target.value)}
-            placeholder="Ex.: GTA 6 gameplay live, GTA VI gameplay 4k, Stoic GTA, Orbital..."
+            placeholder="Ex.: GTA 6, Marvel's Wolverine, Death Stranding 2, Phantom Blade Zero, Street Fighter live-action"
             className="flex-1 h-10 px-3.5 rounded-lg bg-[#090B0F] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
           />
           <button
@@ -761,9 +767,36 @@ export function UploadPanel({
             ) : (
               <Search className="w-3.5 h-3.5" />
             )}
-            <span>{radarBusy ? 'Pesquisando YouTube...' : 'Pesquisar Fontes'}</span>
+            <span>{radarBusy ? 'Pesquisando...' : 'Pesquisar Fontes'}</span>
           </button>
         </form>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-mono text-slate-500 mr-1">Alvos monitorados:</span>
+          {[
+            { label: 'GTA 6', query: 'GTA 6 trailer gameplay' },
+            { label: "Marvel's Wolverine", query: "Marvel's Wolverine gameplay trailer" },
+            { label: 'Death Stranding 2', query: 'Death Stranding 2 gameplay trailer' },
+            { label: 'Phantom Blade Zero', query: 'Phantom Blade Zero gameplay combat' },
+            { label: 'Street Fighter Live-Action', query: 'Street Fighter live action movie trailer' },
+          ].map((target) => {
+            const active = radarQuery.toLowerCase().includes(target.label.toLowerCase().split(' ')[0]);
+            return (
+              <button
+                key={target.label}
+                type="button"
+                onClick={() => setRadarQuery(target.query)}
+                className={`px-2.5 py-1 rounded border text-[11px] font-mono transition-colors cursor-pointer ${
+                  active
+                    ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
+                    : 'border-white/10 bg-[#090B0F] text-slate-300 hover:border-white/25 hover:text-white'
+                }`}
+              >
+                {target.label}
+              </button>
+            );
+          })}
+        </div>
 
         {radarError && (
           <div className="p-3 rounded-lg border border-rose-500/30 bg-rose-950/30 text-xs text-rose-300">
@@ -865,6 +898,14 @@ export function UploadPanel({
 
                         <p className="text-xs font-semibold text-white truncate">{item.title}</p>
                         <p className="text-[11px] text-slate-400 font-mono tabular-nums">
+                          {item.monitoredFranchise ? (
+                            <>
+                              <strong className="text-cyan-300">{item.monitoredFranchise}</strong> ·{' '}
+                            </>
+                          ) : null}
+                          {typeof item.trendMomentumScore === 'number' ? (
+                            <>Tendência {item.trendMomentumScore}/100 · </>
+                          ) : null}
                           Canal: <strong className="text-slate-200">{item.channelTitle}</strong> · Duração: {item.durationText} · {formatDateTime(item.publishedAt)}
                         </p>
                         <p className="text-[11px] text-amber-300/90">{item.accessNotice}</p>

@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -16,7 +19,10 @@ const {
   generateStructuredJson,
   generateText,
   getAiRequestTimeoutMs,
+  getLastAiRouteDiagnostics,
   resolveFastTextCandidates,
+  transcribeAudioFile,
+  wrapRawPcmInWavHeader,
 } = await import('../server/gemini.ts');
 
 beforeEach(() => {
@@ -205,5 +211,83 @@ describe('Multi-Provider AI Fallback & Timeout Tests', () => {
       /GEMINI_API_KEY/
     );
     assert.equal(chatCalled, 1);
+  });
+
+  it('5. Strips <think> reasoning tags, retries HTTP 422 without response_format, and records route diagnostics', async () => {
+    process.env.GEMINI_API_KEY = '';
+    process.env.GROQ_API_KEY = '';
+    process.env.NVIDIA_API_KEY = '';
+    process.env.OPENROUTER_API_KEY = 'test-or-key';
+
+    let calls = 0;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls++;
+      const body = JSON.parse(String(init?.body || '{}')) as { response_format?: unknown };
+      if (body.response_format) {
+        return new Response('json_object unsupported', { status: 422 });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content:
+                  '<think>analyzing {broken json}</think>\n```json\n{"intent":"chat","reply":"Pronto!"}\n```',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const parsed = await generateStructuredJson<{ intent: string; reply: string }>({
+      systemInstruction: 'JSON only',
+      prompt: 'Oi',
+      schema: { type: 'OBJECT' },
+    });
+
+    assert.equal(calls, 2);
+    assert.deepEqual(parsed, { intent: 'chat', reply: 'Pronto!' });
+    assert.equal(getLastAiRouteDiagnostics()?.provider, 'openrouter');
+    assert.equal(getLastAiRouteDiagnostics()?.fallbackUsed, true);
+  });
+
+  it('6. wrapRawPcmInWavHeader adds RIFF header only when absent and transcribeAudioFile falls back to Groq Whisper', async () => {
+    const rawPcm = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]);
+    const wrapped = wrapRawPcmInWavHeader(rawPcm);
+    assert.equal(wrapped.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(wrapped.subarray(8, 12).toString('ascii'), 'WAVE');
+    assert.equal(wrapped.length, 44 + rawPcm.length);
+
+    // Already-valid RIFF WAV must not be double-wrapped
+    const alreadyWav = wrapRawPcmInWavHeader(wrapped);
+    assert.equal(alreadyWav.length, wrapped.length);
+
+    process.env.GEMINI_API_KEY = '';
+    process.env.GROQ_API_KEY = 'test-groq-whisper-key';
+    const tmpAudio = path.join(os.tmpdir(), `hermes-whisper-${Date.now()}.wav`);
+    fs.writeFileSync(tmpAudio, wrapped);
+
+    try {
+      let hitWhisper = false;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        if (String(input) === 'https://api.groq.com/openai/v1/audio/transcriptions') {
+          hitWhisper = true;
+          return new Response(JSON.stringify({ text: 'Quero um corte de GTA 6 com phonk' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        throw new Error(`Unexpected fetch: ${String(input)}`);
+      }) as typeof fetch;
+
+      const transcript = await transcribeAudioFile(tmpAudio, 'audio/wav');
+      assert.equal(hitWhisper, true);
+      assert.equal(transcript, 'Quero um corte de GTA 6 com phonk');
+      assert.equal(getLastAiRouteDiagnostics()?.model, 'whisper-large-v3-turbo');
+    } finally {
+      if (fs.existsSync(tmpAudio)) fs.unlinkSync(tmpAudio);
+    }
   });
 });

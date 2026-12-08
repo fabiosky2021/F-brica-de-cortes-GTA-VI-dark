@@ -265,6 +265,44 @@ export function SettingsPanel({
           </label>
         </div>
 
+        <div className="grid sm:grid-cols-2 gap-4">
+          <label className="space-y-1.5 block">
+            <span className="text-xs text-slate-400">Trilha sonora rítmica padrão</span>
+            <select
+              value={form.defaultSoundtrackMood ?? 'phonk_intense'}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  defaultSoundtrackMood: e.target.value as StudioSettings['defaultSoundtrackMood'],
+                })
+              }
+              className="w-full h-10 px-3 rounded-lg bg-[#090B0F] border border-white/15 text-xs text-white"
+            >
+              <option value="phonk_intense">Phonk intenso (136 BPM)</option>
+              <option value="electronic_beat">Batida eletrônica (128 BPM)</option>
+              <option value="none">Sem trilha de fundo</option>
+            </select>
+          </label>
+
+          <div className="flex items-center justify-between gap-3 p-3.5 rounded-lg border border-white/10 bg-[#0B0F17]">
+            <div className="space-y-0.5">
+              <p className="text-xs font-medium text-white">Narração por voz de IA padrão</p>
+              <p className="text-[11px] text-slate-400">
+                Padroniza áudio contínuo PT-BR sem interrupções de direitos autorais
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={form.alwaysUseAiNarration ?? true}
+                onChange={(e) => setForm({ ...form, alwaysUseAiNarration: e.target.checked })}
+                className="accent-cyan-500 w-4 h-4"
+              />
+              <span>{form.alwaysUseAiNarration !== false ? 'Ativa' : 'Opcional'}</span>
+            </label>
+          </div>
+        </div>
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg border border-white/10 bg-[#0B0F17]">
           <div className="space-y-0.5">
             <p className="text-xs font-medium text-white">
@@ -282,6 +320,41 @@ export function SettingsPanel({
               className="accent-cyan-500 w-4 h-4"
             />
             <span>{form.autonomousPipeline24h ? 'Ativa' : 'Desativada'}</span>
+          </label>
+        </div>
+
+        <div className="grid sm:grid-cols-2 gap-4">
+          <div className="flex items-center justify-between gap-3 p-3.5 rounded-lg border border-white/10 bg-[#0B0F17]">
+            <div className="space-y-0.5">
+              <p className="text-xs font-medium text-white">Memória Virtual do Hermes</p>
+              <p className="text-[11px] text-slate-400">
+                Autoriza responder data/hora, eventos do dia, destaques de hoje e refinamento de agentes
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={form.virtualMemoryAuthorized !== false}
+                onChange={(e) => setForm({ ...form, virtualMemoryAuthorized: e.target.checked })}
+                className="accent-cyan-500 w-4 h-4"
+              />
+              <span>{form.virtualMemoryAuthorized !== false ? 'Autorizada' : 'Bloqueada'}</span>
+            </label>
+          </div>
+
+          <label className="space-y-1.5 block">
+            <span className="text-xs text-slate-400">Fuso horário oficial do estúdio</span>
+            <select
+              value={form.studioTimezone ?? 'America/Sao_Paulo'}
+              onChange={(e) => setForm({ ...form, studioTimezone: e.target.value })}
+              className="w-full h-10 px-3 rounded-lg bg-[#090B0F] border border-white/15 text-xs text-white"
+            >
+              <option value="America/Sao_Paulo">Brasília (America/Sao_Paulo)</option>
+              <option value="America/Manaus">Manaus (America/Manaus)</option>
+              <option value="America/Fortaleza">Nordeste (America/Fortaleza)</option>
+              <option value="Europe/Lisbon">Lisboa (Europe/Lisbon)</option>
+              <option value="UTC">UTC</option>
+            </select>
           </label>
         </div>
 

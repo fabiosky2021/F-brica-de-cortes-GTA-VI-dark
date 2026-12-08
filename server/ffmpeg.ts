@@ -285,8 +285,15 @@ export function buildSrtContent(captions: CaptionSegment[]): string {
     .join('\n');
 }
 
-export function buildAssContent(captions: CaptionSegment[], fontSize = 62): string {
+export function buildAssContent(
+  captions: CaptionSegment[],
+  fontSize = 62,
+  reactionText?: string,
+  durationSec?: number,
+  coloredSubtitles = true
+): string {
   const safeFontSize = Math.max(48, Math.min(96, Math.round(fontSize || 62)));
+  const primaryColor = coloredSubtitles ? '&H0000EAFF' : '&H00FFFFFF';
   const header = `[Script Info]
 Title: FÁBRICA DE CORTES GTA 6 DARK Subtitles
 ScriptType: v4.00+
@@ -297,19 +304,45 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,${safeFontSize},&H00FFFFFF,&H0000FFFF,&H00090B0F,&H99090B0F,-1,0,0,0,100,100,0,0,1,5,2,2,65,65,290,1
+Style: Default,DejaVu Sans,${safeFontSize},${primaryColor},&H0000FFFF,&H00090B0F,&H99090B0F,-1,0,0,0,100,100,0,0,1,6,2,2,65,65,290,1
+Style: Reaction,DejaVu Sans,44,&H0038D4FF,&H00FFFFFF,&H00090B0F,&HCC090B0F,-1,0,0,0,100,100,0,0,3,8,2,8,70,70,130,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 `;
+  const paletteOverrides = [
+    '',
+    '{\\c&H0058F5FF&}',
+    '{\\c&H006EFFA8&}',
+  ];
   const lines = captions
     .filter((c) => c.text.trim().length > 0 && c.endSec > c.startSec)
-    .map((c) => {
-      return `Dialogue: 0,${formatAssTime(c.startSec)},${formatAssTime(c.endSec)},Default,,0,0,0,,${sanitizeAssText(c.text)}`;
-    })
-    .join('\n');
+    .map((c, idx) => {
+      const clean = sanitizeAssText(c.text);
+      const colorTag = coloredSubtitles ? paletteOverrides[idx % paletteOverrides.length] : '';
+      return `Dialogue: 0,${formatAssTime(c.startSec)},${formatAssTime(c.endSec)},Default,,0,0,0,,${colorTag}${clean}`;
+    });
 
-  return header + lines + '\n';
+  const cleanReaction = reactionText ? sanitizeAssText(reactionText) : '';
+  if (cleanReaction.length > 0) {
+    const reactEnd = Math.min(
+      durationSec && durationSec > 0 ? durationSec : 60,
+      Math.max(2.5, (durationSec && durationSec > 0 ? durationSec : 8) * 0.85)
+    );
+    lines.unshift(
+      `Dialogue: 1,0:00:00.00,${formatAssTime(reactEnd)},Reaction,,0,0,0,,${cleanReaction}`
+    );
+  }
+
+  return header + lines.join('\n') + '\n';
+}
+
+function buildRhythmicBeatExpr(mood: 'phonk_intense' | 'electronic_beat'): string {
+  if (mood === 'electronic_beat') {
+    return '0.32*sin(2*PI*60*t)*exp(-7*mod(t,0.46875))+0.16*sin(2*PI*440*t)*exp(-12*mod(t+0.234,0.46875))+0.10*sin(2*PI*120*t)*(0.5+0.5*sin(2*PI*4.26*t))';
+  }
+  // Phonk intense (~136 BPM) with heavy sub-bass punch and cowbell syncopation
+  return '0.35*sin(2*PI*55*t)*exp(-8*mod(t,0.44))+0.18*sin(2*PI*587.33*t)*exp(-14*mod(t+0.22,0.44))+0.08*sin(2*PI*110*t)*(0.5+0.5*sin(2*PI*4.54*t))';
 }
 
 export interface RenderVerticalCutParams {
@@ -323,6 +356,12 @@ export interface RenderVerticalCutParams {
   startSec: number;
   endSec: number;
   cropPan: number;
+  dynamicEditing?: boolean;
+  fastTransitions?: boolean;
+  coloredSubtitles?: boolean;
+  soundtrackMood?: 'none' | 'phonk_intense' | 'electronic_beat';
+  tensionScore?: number;
+  reactionText?: string;
   captions: CaptionSegment[];
   fontSize?: number;
   narrationWavPath?: string | null;
@@ -335,7 +374,7 @@ export interface RenderVerticalCutParams {
  * - Timeout & cancellation via AbortSignal
  * - Strips metadata (-map_metadata -1)
  * - Guaranteed cleanup of temp .ass and incomplete .mp4 files in finally/catch
- * - Sharp crop without artificial background blur
+ * - Sharp crop + dynamic tension punch-in zoom, fast transition cadence, colorful ASS captions & optional rhythmic soundtrack
  * - Verified non-empty output via ffprobe
  */
 export async function renderVerticalCut(params: RenderVerticalCutParams): Promise<{
@@ -357,13 +396,27 @@ export async function renderVerticalCut(params: RenderVerticalCutParams): Promis
       const assFilename = `${safeId}.ass`;
       const assAbsPath = path.join(TMP_DIR, assFilename);
       const hasCaptions = params.captions.some((c) => c.text.trim().length > 0);
-      if (hasCaptions) {
-        fs.writeFileSync(assAbsPath, buildAssContent(params.captions, params.fontSize ?? 54), 'utf8');
+      const hasReaction = Boolean(params.reactionText && params.reactionText.trim().length > 0);
+      const hasAssOverlay = hasCaptions || hasReaction;
+      const coloredSubtitles = params.coloredSubtitles !== false;
+      if (hasAssOverlay) {
+        fs.writeFileSync(
+          assAbsPath,
+          buildAssContent(
+            params.captions,
+            params.fontSize ?? 54,
+            params.reactionText,
+            duration,
+            coloredSubtitles
+          ),
+          'utf8'
+        );
       }
 
       const srcW = params.sourceWidth || 1920;
       const srcH = params.sourceHeight || 1080;
       const targetRatio = 9 / 16;
+      const dynamicOn = params.dynamicEditing !== false;
       let videoFilter = '';
 
       if (srcW / srcH > targetRatio + 0.01) {
@@ -372,30 +425,97 @@ export async function renderVerticalCut(params: RenderVerticalCutParams): Promis
         const maxShift = Math.max(0, (srcW - cropW) / 2);
         const pan = Math.max(-1, Math.min(1, params.cropPan || 0));
         const cropX = Math.max(0, Math.min(srcW - cropW, Math.round(maxShift + pan * maxShift)));
-        videoFilter = `crop=${cropW}:${srcH}:${cropX}:0,scale=1080:1920:flags=lanczos,setsar=1`;
+        const maxBound = Math.max(0, srcW - cropW);
+        const swayAmp = dynamicOn && maxShift >= 16 ? Math.round(maxShift * 0.22) : 0;
+        const cropXExpr =
+          swayAmp > 0
+            ? `'clip(${cropX}+${swayAmp}*sin(2*PI*t/6)\\,0\\,${maxBound})'`
+            : String(cropX);
+        videoFilter = `crop=${cropW}:${srcH}:${cropXExpr}:0,scale=1080:1920:flags=lanczos`;
       } else {
-        videoFilter = `scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1`;
+        videoFilter = `scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black`;
       }
 
-      if (hasCaptions) {
+      if (dynamicOn) {
+        const highTension = (params.tensionScore ?? 85) >= 75;
+        // Exact integer 9:16 dimensions (1224x2176 or 1188x2112) keep crisp yuv420p alignment without distortion
+        const zoomW = highTension ? 1224 : 1188;
+        const zoomH = highTension ? 2176 : 2112;
+        const fastCut = params.fastTransitions !== false;
+        const cadenceExpr = fastCut ? `lt(mod(t\\,2.8)\\,1.7)` : `lt(mod(t\\,5)\\,3.2)`;
+        videoFilter += `,scale=w='if(${cadenceExpr}\\,1080\\,${zoomW})':h='if(${cadenceExpr}\\,1920\\,${zoomH})':eval=frame:flags=bilinear,crop=1080:1920:(iw-1080)/2:(ih-1920)/2`;
+      }
+
+      videoFilter += `,setsar=1`;
+
+      if (hasAssOverlay) {
         const relAss = path.relative(process.cwd(), assAbsPath).replace(/\\/g, '/');
         videoFilter += `,ass=${relAss}`;
       }
 
       const hasNarration =
         Boolean(params.narrationWavPath) && fs.existsSync(params.narrationWavPath!);
+      const soundtrackMood = params.soundtrackMood ?? 'none';
+      const hasSoundtrack = soundtrackMood === 'phonk_intense' || soundtrackMood === 'electronic_beat';
+      const durStr = duration.toFixed(3);
 
       const args: string[] = [
         '-y',
         '-ss',
         params.startSec.toFixed(3),
         '-t',
-        duration.toFixed(3),
+        durStr,
         '-i',
         params.sourcePath,
       ];
 
-      if (hasNarration && params.sourceHasAudio) {
+      if (hasSoundtrack) {
+        const beatExpr = buildRhythmicBeatExpr(soundtrackMood);
+        const aevalInput = `aevalsrc='${beatExpr}':s=48000`;
+        if (hasNarration && params.sourceHasAudio) {
+          args.push('-i', params.narrationWavPath!);
+          args.push('-f', 'lavfi', '-t', durStr, '-i', aevalInput);
+          args.push(
+            '-filter_complex',
+            `[0:v]${videoFilter}[vout];[0:a]volume=0.40,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[orig];[1:a]volume=1.18,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[narr];[2:a]volume=0.14,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[bgm];[orig][narr][bgm]amix=inputs=3:duration=first:dropout_transition=2[aout]`,
+            '-map',
+            '[vout]',
+            '-map',
+            '[aout]'
+          );
+        } else if (hasNarration && !params.sourceHasAudio) {
+          args.push('-i', params.narrationWavPath!);
+          args.push('-f', 'lavfi', '-t', durStr, '-i', aevalInput);
+          args.push(
+            '-filter_complex',
+            `[0:v]${videoFilter}[vout];[1:a]volume=1.15,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[narr];[2:a]volume=0.16,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[bgm];[narr][bgm]amix=inputs=2:duration=shortest:dropout_transition=2[aout]`,
+            '-map',
+            '[vout]',
+            '-map',
+            '[aout]'
+          );
+        } else if (params.sourceHasAudio) {
+          args.push('-f', 'lavfi', '-t', durStr, '-i', aevalInput);
+          args.push(
+            '-filter_complex',
+            `[0:v]${videoFilter}[vout];[0:a]volume=0.82,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[orig];[1:a]volume=0.16,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[bgm];[orig][bgm]amix=inputs=2:duration=first:dropout_transition=2[aout]`,
+            '-map',
+            '[vout]',
+            '-map',
+            '[aout]'
+          );
+        } else {
+          args.push('-f', 'lavfi', '-t', durStr, '-i', aevalInput);
+          args.push(
+            '-filter_complex',
+            `[0:v]${videoFilter}[vout];[1:a]volume=0.22,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[aout]`,
+            '-map',
+            '[vout]',
+            '-map',
+            '[aout]'
+          );
+        }
+      } else if (hasNarration && params.sourceHasAudio) {
         args.push('-i', params.narrationWavPath!);
         args.push(
           '-filter_complex',
@@ -415,7 +535,7 @@ export async function renderVerticalCut(params: RenderVerticalCutParams): Promis
           '-f',
           'lavfi',
           '-t',
-          duration.toFixed(3),
+          durStr,
           '-i',
           'anullsrc=channel_layout=stereo:sample_rate=48000',
           '-vf',

@@ -1,4 +1,11 @@
-import type { AuditEvidence, DocumentaryProof, RadarResult, VideoRecord } from '../src/types.ts';
+import type {
+  AuditEvidence,
+  CutRecord,
+  DocumentaryProof,
+  MonetizationComplianceReport,
+  RadarResult,
+  VideoRecord,
+} from '../src/types.ts';
 import { storage } from './storage.ts';
 
 /**
@@ -215,4 +222,209 @@ export function assertVideoAuthorizedForProduction(params: {
   );
 
   return { video, source, evidence };
+}
+
+const DISALLOWED_ACCEPTABLE_USE_PATTERNS: Array<{ regex: RegExp; label: string }> = [
+  {
+    regex: /\b(hate\s*speech|racial\s*slur|nazi|terroris[mt]|self[\s-]*harm|suicid[eo]|csam|gore\s*real)\b/i,
+    label: 'violação grave de segurança de marca / discurso violento',
+  },
+  {
+    regex: /\b(apost[ae]s?\s*ilegais|cassino\s*clandestino|crack\s*pirata|keygen|warez|bypass\s*drm)\b/i,
+    label: 'promoção de pirataria, fraude ou contorno de DRM',
+  },
+  {
+    regex: /\b(spam\s*massivo|clique\s*falso|scam|golpe\s*financeiro)\b/i,
+    label: 'prática enganosa / spam incompatível com monetização',
+  },
+];
+
+const COPYRIGHTED_MUSIC_HINTS =
+  /\b(copyrighted\s*music|licensed\s*radio\s*track|full\s*song\s*reupload|dmca\s*music)\b/i;
+
+/**
+ * Avalia conformidade para monetização e normas de uso aceitável (YouTube Partner / Reused Content / Brand Safety):
+ * 1. Direitos verificados e prova documental ativa (rights_verified)
+ * 2. Licença comercial permissiva (sem -NC/-ND ou com cessão comercial explícita)
+ * 3. Ausência de música de terceiros restrita para uso comercial
+ * 4. Valor transformativo real (edição dinâmica 9:16 + legendas PT-BR / reação / narração) para evitar bloqueio por conteúdo reutilizado
+ * 5. Aprovação no sistema anti-duplicação
+ * 6. Duração compatível com YouTube Shorts (<= 60.5s e >= 1s)
+ * 7. Triagem de uso aceitável / brand safety
+ */
+export function evaluateMonetizationCompliance(params: {
+  cut: Pick<
+    CutRecord,
+    | 'id'
+    | 'title'
+    | 'durationSec'
+    | 'transcript'
+    | 'visualSummary'
+    | 'captions'
+    | 'narrationEnabled'
+    | 'narrationText'
+    | 'dynamicEditing'
+    | 'fastTransitions'
+    | 'coloredSubtitles'
+    | 'soundtrackMood'
+    | 'reactionText'
+    | 'deduplicationReport'
+  > & { videoId?: string };
+  source: RadarResult;
+  evidence: AuditEvidence;
+  sourceDurationSec?: number;
+}): MonetizationComplianceReport {
+  const { cut, source, evidence } = params;
+  const nowIso = new Date().toISOString();
+
+  const rightsVerified =
+    source.rightsAuditStatus === 'rights_verified' &&
+    !evidence.revokedAt &&
+    isValidDocumentaryProofRecord(evidence.documentaryProof);
+
+  const isOpenProof = evidence.documentaryProof?.proofType === 'verified_open_license';
+  const commercialLicense = isOpenProof
+    ? isPermissiveOpenLicenseUrl(evidence.documentaryProof?.licenseUrl) &&
+      evidence.hasRockstarCommercialRights !== false
+    : evidence.hasRockstarCommercialRights === true &&
+      !/\b(nc|nd|non-commercial|não comercial)\b/i.test(evidence.declaredLicense || '');
+
+  const combinedText = [
+    cut.title,
+    cut.transcript,
+    cut.visualSummary,
+    cut.reactionText || '',
+    cut.narrationText || '',
+    ...(cut.captions ?? []).map((c) => c.text),
+  ].join(' ');
+
+  const noRestrictedMusic =
+    evidence.hasThirdPartyMusicRestrictions === false && !COPYRIGHTED_MUSIC_HINTS.test(combinedText);
+
+  const hasCaptions = (cut.captions ?? []).some((c) => c.text.trim().length > 0);
+  const hasReaction = Boolean(cut.reactionText && cut.reactionText.trim().length >= 3);
+  const hasNarration = Boolean(cut.narrationEnabled && cut.narrationText.trim().length >= 3);
+  const hasDynamicEdit = cut.dynamicEditing !== false;
+  const hasColoredCaptions = hasCaptions && cut.coloredSubtitles !== false;
+  const hasFastTransitions = hasDynamicEdit && cut.fastTransitions !== false;
+  const hasRhythmicSoundtrack = Boolean(cut.soundtrackMood && cut.soundtrackMood !== 'none');
+
+  const resolvedSourceDuration =
+    params.sourceDurationSec ??
+    (cut.videoId ? storage.getVideo(cut.videoId)?.durationSec : undefined) ??
+    source.durationSec ??
+    0;
+  const hasExpressFullRights =
+    evidence.hasRockstarCommercialRights === true &&
+    (evidence.documentaryProof?.proofType === 'written_contract' ||
+      evidence.documentaryProof?.proofType === 'signed_license');
+  const integralRatio =
+    resolvedSourceDuration > 0 ? cut.durationSec / resolvedSourceDuration : 0;
+  const noIntegralReuploadPassed =
+    hasExpressFullRights ||
+    resolvedSourceDuration <= 15 ||
+    integralRatio < 0.9;
+
+  const transformativeSignals: string[] = [];
+  if (hasDynamicEdit) transformativeSignals.push('Zoom dinâmico 9:16 em momentos de tensão');
+  if (hasFastTransitions) transformativeSignals.push('Cortes rápidos rítmicos');
+  if (hasColoredCaptions) transformativeSignals.push('Legendas PT-BR coloridas e destacadas');
+  else if (hasCaptions) transformativeSignals.push('Legendas PT-BR sincronizadas/traduzidas');
+  if (hasReaction) transformativeSignals.push('Comentário/reação contextual no topo');
+  if (hasNarration) transformativeSignals.push('Narração por voz de IA em PT-BR');
+  if (hasRhythmicSoundtrack) transformativeSignals.push('Trilha rítmica intensa livre de direitos');
+
+  const fairUseCommentaryEligible =
+    noIntegralReuploadPassed &&
+    hasDynamicEdit &&
+    (hasReaction || hasNarration || hasCaptions);
+
+  // At least 2 independent transformative layers (e.g. dynamic edit + captions/reaction/narration)
+  const transformativeAdded =
+    transformativeSignals.length >= 2 && (hasCaptions || hasReaction || hasNarration);
+
+  const antiDuplicationPassed = Boolean(cut.deduplicationReport?.passed);
+  const durationWithinShortsBounds = cut.durationSec >= 1 && cut.durationSec <= 60.5;
+
+  const matchedSafety = DISALLOWED_ACCEPTABLE_USE_PATTERNS.find((p) => p.regex.test(combinedText));
+  const brandSafe = !matchedSafety;
+
+  const blockReasons: string[] = [];
+  const reviewReasons: string[] = [];
+  const recommendations: string[] = [];
+
+  if (!rightsVerified) {
+    blockReasons.push('Fonte sem comprovação documental ativa (rights_verified).');
+    recommendations.push('Audite e vincule prova documental SHA-256 antes de publicar.');
+  }
+  if (!commercialLicense) {
+    blockReasons.push('Licença da fonte não autoriza derivação comercial.');
+    recommendations.push('Use fonte CC BY / CC0 / Domínio Público ou contrato comercial assinado.');
+  }
+  if (!noRestrictedMusic) {
+    blockReasons.push('Áudio/música de terceiros com restrição para monetização comercial.');
+    recommendations.push('Substitua a faixa por trilha rítmica livre de direitos e ative narração por voz de IA.');
+  }
+  if (!brandSafe && matchedSafety) {
+    blockReasons.push(`Conteúdo retido pelas normas de uso aceitável (${matchedSafety.label}).`);
+    recommendations.push('Remova termos ou trechos incompatíveis com políticas de anunciantes.');
+  }
+  if (!noIntegralReuploadPassed) {
+    blockReasons.push(
+      `Trecho representa ${(integralRatio * 100).toFixed(0)}% do vídeo fonte sem autorização expressa de republicação integral.`
+    );
+    recommendations.push('Recorte um destaque menor focado em comentário/reação (<90% da fonte) com narração de IA.');
+  }
+  if (!antiDuplicationPassed) {
+    blockReasons.push(
+      cut.deduplicationReport?.reason || 'Pendente ou reprovado na auditoria anti-duplicação.'
+    );
+    recommendations.push('Selecione um trecho inédito sem sobreposição com cortes anteriores.');
+  }
+  if (!durationWithinShortsBounds) {
+    reviewReasons.push(
+      `Duração (${cut.durationSec.toFixed(1)}s) fora do intervalo ideal de YouTube Shorts (1s–60s).`
+    );
+    recommendations.push('Ajuste o corte para no máximo 60 segundos.');
+  }
+  if (!transformativeAdded || !fairUseCommentaryEligible) {
+    reviewReasons.push(
+      'Valor transformativo insuficiente para uso aceitável de comentário/reação na monetização.'
+    );
+    recommendations.push(
+      'Mantenha narração por voz de IA, zoom dinâmico, reação no topo e legendas coloridas ativos.'
+    );
+  }
+
+  const status: MonetizationComplianceReport['status'] =
+    blockReasons.length > 0
+      ? 'blocked'
+      : reviewReasons.length > 0
+        ? 'review_required'
+        : 'eligible';
+
+  const eligible = status === 'eligible';
+  const reason = eligible
+    ? `Apto para monetização e uso aceitável de comentário/reação (${transformativeSignals.join(' + ')}).`
+    : [...blockReasons, ...reviewReasons].join(' ');
+
+  return {
+    checkedAt: nowIso,
+    eligible,
+    status,
+    checks: {
+      rightsVerified,
+      commercialLicense,
+      noRestrictedMusic,
+      transformativeAdded,
+      antiDuplicationPassed,
+      durationWithinShortsBounds,
+      brandSafe,
+      fairUseCommentaryEligible,
+      noIntegralReuploadPassed,
+    },
+    transformativeSignals,
+    reason,
+    recommendations,
+  };
 }

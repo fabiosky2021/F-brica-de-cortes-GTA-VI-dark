@@ -81,16 +81,20 @@ import {
 } from './server/ffmpeg.ts';
 import {
   formatGeminiError,
+  getConfiguredFallbackProviders,
+  getLastAiRouteDiagnostics,
   isGeminiConfigured,
   listAvailableModels,
   resolveTtsModel,
   transcribeAudioFile,
 } from './server/gemini.ts';
+import { attachLiveVoiceWebSocket } from './server/liveVoice.ts';
 import { isYouTubeConfigured } from './server/radar.ts';
 import { getEmailIntegrationDiagnostics, verifySmtpTransport } from './server/communication.ts';
 import {
   assertRadarSourceVerifiedForProduction,
   assertVideoAuthorizedForProduction,
+  evaluateMonetizationCompliance,
   RightsGuardError,
 } from './server/rightsGuard.ts';
 import {
@@ -101,7 +105,9 @@ import {
   THUMBS_DIR,
   TMP_DIR,
   UPLOADS_DIR,
+  VOICE_DIR,
 } from './server/storage.ts';
+import { buildDailyVirtualMemoryReport } from './server/virtualMemory.ts';
 
 function parseTrustProxy(raw?: string): boolean | number {
   const val = (raw || '').trim().toLowerCase();
@@ -314,6 +320,8 @@ async function getDiagnostics(): Promise<SystemDiagnostics> {
     ffmpegConcurrency: ffmpegSemaphore.getStats(),
     availableModels,
     ttsAvailable,
+    configuredFallbackProviders: getConfiguredFallbackProviders(),
+    lastAiRoute: getLastAiRouteDiagnostics(),
     storageDriver: 'local-json-firebase-ready',
     diskUsageBytes: storage.getDiskUsageBytes(),
     storagePaths: {
@@ -575,6 +583,7 @@ export async function createApp(options?: {
       thumbs: THUMBS_DIR,
       audit: AUDIT_FRAMES_DIR,
       audit_frames: AUDIT_FRAMES_DIR,
+      voice: VOICE_DIR,
     };
     const baseDir = bucketMap[bucket];
     if (!baseDir) {
@@ -587,7 +596,8 @@ export async function createApp(options?: {
       return;
     }
     const ext = path.extname(target).toLowerCase();
-    const safeMime = SAFE_MEDIA_MIME_BY_EXT[ext];
+    const safeMime =
+      bucket === 'voice' && ext === '.webm' ? 'audio/webm' : SAFE_MEDIA_MIME_BY_EXT[ext];
     if (!safeMime) {
       res.status(403).json({ error: 'Tipo de mídia não autorizado para exibição.' });
       return;
@@ -784,7 +794,11 @@ export async function createApp(options?: {
         operation: 'POST /api/videos/:id/pipeline',
         sessionId: getAdminSessionId(req),
       });
-      const enableNarration = Boolean(req.body?.enableNarration);
+      const defaultNarration = storage.getState().settings.alwaysUseAiNarration ?? true;
+      const enableNarration =
+        typeof req.body?.enableNarration === 'boolean'
+          ? req.body.enableNarration
+          : defaultNarration;
       const result = await runThreeCutPipeline(req.params.id, {
         enableNarration,
         sessionId: getAdminSessionId(req),
@@ -829,17 +843,41 @@ export async function createApp(options?: {
   // Create & edit cuts (protected by centralized rights guard)
   app.post('/api/cuts', async (req, res) => {
     try {
-      const { videoId, title, category, startSec, endSec, transcript, visualSummary, captions } =
-        req.body as {
-          videoId: string;
-          title?: string;
-          category?: string;
-          startSec: number;
-          endSec: number;
-          transcript?: string;
-          visualSummary?: string;
-          captions?: CaptionSegment[];
-        };
+      const {
+        videoId,
+        title,
+        category,
+        startSec,
+        endSec,
+        transcript,
+        visualSummary,
+        captions,
+        dynamicEditing,
+        fastTransitions,
+        coloredSubtitles,
+        soundtrackMood,
+        narrationEnabled,
+        narrationText,
+        tensionScore,
+        reactionText,
+      } = req.body as {
+        videoId: string;
+        title?: string;
+        category?: string;
+        startSec: number;
+        endSec: number;
+        transcript?: string;
+        visualSummary?: string;
+        captions?: CaptionSegment[];
+        dynamicEditing?: boolean;
+        fastTransitions?: boolean;
+        coloredSubtitles?: boolean;
+        soundtrackMood?: CutRecord['soundtrackMood'];
+        narrationEnabled?: boolean;
+        narrationText?: string;
+        tensionScore?: number;
+        reactionText?: string;
+      };
 
       const { video } = assertVideoAuthorizedForProduction({
         videoId: typeof videoId === 'string' ? videoId : '',
@@ -850,6 +888,7 @@ export async function createApp(options?: {
       const s = Math.max(0, Math.min(video.durationSec - 0.5, Number(startSec) || 0));
       const e = Math.max(s + 0.5, Math.min(video.durationSec, Number(endSec) || video.durationSec));
       const cutId = `${video.id.slice(0, 6)}-${crypto.randomUUID().slice(0, 6)}`;
+      const currentSettings = storage.getState().settings;
 
       const safeCaptions: CaptionSegment[] =
         Array.isArray(captions) && captions.length > 0
@@ -876,6 +915,13 @@ export async function createApp(options?: {
               },
             ];
 
+      const validMood =
+        soundtrackMood === 'none' ||
+        soundtrackMood === 'phonk_intense' ||
+        soundtrackMood === 'electronic_beat'
+          ? soundtrackMood
+          : currentSettings.defaultSoundtrackMood ?? 'phonk_intense';
+
       const cut: CutRecord = {
         id: cutId,
         videoId: video.id,
@@ -887,12 +933,24 @@ export async function createApp(options?: {
         endSec: Math.round(e * 100) / 100,
         durationSec: Math.round((e - s) * 100) / 100,
         cropPan: 0,
+        dynamicEditing: dynamicEditing !== false,
+        fastTransitions: fastTransitions !== false,
+        coloredSubtitles: coloredSubtitles !== false,
+        soundtrackMood: validMood,
+        tensionScore:
+          typeof tensionScore === 'number' && Number.isFinite(tensionScore)
+            ? Math.max(0, Math.min(100, Math.round(tensionScore)))
+            : undefined,
+        reactionText: typeof reactionText === 'string' ? reactionText.trim().slice(0, 100) : '',
         transcript: typeof transcript === 'string' ? transcript : '',
         visualSummary: typeof visualSummary === 'string' ? visualSummary : '',
         captions: safeCaptions,
-        narrationEnabled: false,
-        narrationText: '',
-        narrationVoice: storage.getState().settings.defaultNarratorVoice,
+        narrationEnabled:
+          typeof narrationEnabled === 'boolean'
+            ? narrationEnabled
+            : currentSettings.alwaysUseAiNarration ?? true,
+        narrationText: typeof narrationText === 'string' ? narrationText.slice(0, 1000) : '',
+        narrationVoice: currentSettings.defaultNarratorVoice,
         narrationAudioUrl: null,
         outputUrl: null,
         srtUrl: null,
@@ -903,6 +961,7 @@ export async function createApp(options?: {
         frameSignature: [],
         status: 'draft',
         deduplicationReport: null,
+        monetizationReport: null,
         reviewNotes: '',
         createdAt: new Date().toISOString(),
         renderedAt: null,
@@ -941,6 +1000,24 @@ export async function createApp(options?: {
     }
     if (typeof req.body.cropPan === 'number' && Number.isFinite(req.body.cropPan)) {
       patch.cropPan = Math.max(-1, Math.min(1, req.body.cropPan));
+    }
+    if (typeof req.body.dynamicEditing === 'boolean') {
+      patch.dynamicEditing = req.body.dynamicEditing;
+    }
+    if (typeof req.body.fastTransitions === 'boolean') {
+      patch.fastTransitions = req.body.fastTransitions;
+    }
+    if (typeof req.body.coloredSubtitles === 'boolean') {
+      patch.coloredSubtitles = req.body.coloredSubtitles;
+    }
+    if (
+      typeof req.body.soundtrackMood === 'string' &&
+      ['none', 'phonk_intense', 'electronic_beat'].includes(req.body.soundtrackMood)
+    ) {
+      patch.soundtrackMood = req.body.soundtrackMood as CutRecord['soundtrackMood'];
+    }
+    if (typeof req.body.reactionText === 'string') {
+      patch.reactionText = req.body.reactionText.trim().slice(0, 100);
     }
     if (Array.isArray(req.body.captions)) {
       const sanitizedCaptions: CaptionSegment[] = req.body.captions
@@ -1052,13 +1129,50 @@ export async function createApp(options?: {
         });
         return;
       }
+      let sourceEvidence;
+      try {
+        sourceEvidence = assertVideoAuthorizedForProduction({
+          videoId: cut.videoId,
+          operation: 'POST /api/cuts/:id/review',
+          sessionId: getAdminSessionId(req),
+        });
+      } catch (guardErr) {
+        sendErrorResponse(res, guardErr, 'Fonte sem direitos verificados.');
+        return;
+      }
+
+      const monetization = evaluateMonetizationCompliance({
+        cut: { ...cut, deduplicationReport: dedup },
+        source: sourceEvidence.source,
+        evidence: sourceEvidence.evidence,
+      });
+      if (!monetization.eligible) {
+        const nextStatus = monetization.status === 'blocked' ? 'rejected' : 'review';
+        const updatedBlock = storage.updateCut(cut.id, {
+          status: nextStatus,
+          deduplicationReport: dedup,
+          monetizationReport: monetization,
+          reviewNotes: `Conformidade de monetização (${monetization.status}): ${monetization.reason}`,
+        });
+        if (updatedBlock) {
+          syncCutToPublicationQueue(updatedBlock, getAdminSessionId(req));
+        }
+        res.status(409).json({
+          error: `Política de monetização bloqueou a aprovação: ${monetization.reason}`,
+          cut: updatedBlock,
+          db: storage.getState(),
+        });
+        return;
+      }
+
       const approved = storage.updateCut(cut.id, {
         status: 'approved',
         deduplicationReport: dedup,
+        monetizationReport: monetization,
         approvedAt: new Date().toISOString(),
         reviewNotes:
           (typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 500) : '') ||
-          'Aprovado pelo operador após revisão.',
+          'Aprovado pelo operador após revisão de anti-duplicação e monetização.',
       });
       if (approved) {
         syncCutToPublicationQueue(approved, getAdminSessionId(req));
@@ -1068,7 +1182,7 @@ export async function createApp(options?: {
         toAgent: 'EXPORTADOR',
         taskId: `approve-${cut.id}`,
         action: 'APROVAR_CORTE',
-        payloadSummary: `Corte "${cut.title}" aprovado, registrado no histórico anti-duplicação e liberado na Fila de Publicação YouTube Shorts.`,
+        payloadSummary: `Corte "${cut.title}" aprovado (anti-duplicação + monetização OK) e liberado na Fila de Publicação YouTube Shorts.`,
         status: 'ok',
         latencyMs: 0,
       });
@@ -1117,6 +1231,7 @@ export async function createApp(options?: {
       const files = req.files as Record<string, Express.Multer.File[]> | undefined;
       const imageFile = files?.image?.[0];
       const audioFile = files?.audio?.[0];
+      let savedVoicePath: string | null = null;
       let succeeded = false;
 
       try {
@@ -1129,6 +1244,7 @@ export async function createApp(options?: {
           }
         }
 
+        let voicePublicUrl: string | undefined;
         if (audioFile) {
           const audExt = path.extname(audioFile.originalname || audioFile.filename).toLowerCase();
           const check = verifyFileMagicSignature(audioFile.path, 'audio', audExt);
@@ -1136,6 +1252,10 @@ export async function createApp(options?: {
             res.status(400).json({ error: check.reason || 'Assinatura de áudio inválida.' });
             return;
           }
+          const voiceFilename = `user-${Date.now()}-${crypto.randomUUID().slice(0, 8)}${audExt || '.webm'}`;
+          savedVoicePath = path.join(VOICE_DIR, voiceFilename);
+          fs.copyFileSync(audioFile.path, savedVoicePath);
+          voicePublicUrl = `/api/media/voice/${voiceFilename}`;
         }
 
         const text = typeof req.body?.text === 'string' ? req.body.text : '';
@@ -1157,6 +1277,7 @@ export async function createApp(options?: {
             ? {
                 path: audioFile.path,
                 mimeType: audioFile.mimetype || 'audio/webm',
+                publicUrl: voicePublicUrl,
               }
             : null,
         });
@@ -1170,6 +1291,9 @@ export async function createApp(options?: {
       } finally {
         if (audioFile && fs.existsSync(audioFile.path)) {
           fs.unlinkSync(audioFile.path);
+        }
+        if (!succeeded && savedVoicePath && fs.existsSync(savedVoicePath)) {
+          fs.unlinkSync(savedVoicePath);
         }
         if (!succeeded && imageFile && fs.existsSync(imageFile.path)) {
           fs.unlinkSync(imageFile.path);
@@ -1225,8 +1349,13 @@ export async function createApp(options?: {
       const result = await runRadarDiscovery(query, { sessionId: getAdminSessionId(req) });
       res.json({ ...result, db: storage.getState() });
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Falha na pesquisa do RADAR.',
+      const msg = err instanceof Error ? err.message : 'Falha na pesquisa do RADAR.';
+      const isPolicyReject =
+        msg.includes('Restrição de Monitoramento') ||
+        msg.includes('fora do escopo permitido') ||
+        msg.includes('não monitorado');
+      res.status(isPolicyReject ? 400 : 500).json({
+        error: msg,
         youtubeConfigured: isYouTubeConfigured(),
         db: storage.getState(),
       });
@@ -1495,11 +1624,13 @@ export async function createApp(options?: {
         enableNarration?: boolean;
         skipRadar?: boolean;
       };
+      const defaultNarration = storage.getState().settings.alwaysUseAiNarration ?? true;
       const result = await orchestrateFactoryFlow({
         command: typeof command === 'string' ? command.slice(0, 500) : undefined,
         videoId: typeof videoId === 'string' ? videoId : undefined,
         radarQuery: typeof radarQuery === 'string' ? radarQuery.slice(0, 140) : undefined,
-        enableNarration: Boolean(enableNarration),
+        enableNarration:
+          typeof enableNarration === 'boolean' ? enableNarration : defaultNarration,
         skipRadar: Boolean(skipRadar),
         sessionId: getAdminSessionId(req),
       });
@@ -1528,9 +1659,15 @@ export async function createApp(options?: {
     }
   });
 
+  app.get('/api/hermes/daily-briefing', readStateLimiter, (_req, res) => {
+    res.json(buildDailyVirtualMemoryReport());
+  });
+
   app.post('/api/agents/:id/propose-upgrade', heavyOperationLimiter, async (req, res) => {
     try {
-      const agent = await proposeAgentImprovement(req.params.id);
+      const focus =
+        typeof req.body?.focus === 'string' ? req.body.focus.trim().slice(0, 360) : undefined;
+      const agent = await proposeAgentImprovement(req.params.id, focus);
       res.json({ agent, db: storage.getState() });
     } catch (err) {
       const msg = formatGeminiError(err);
@@ -1655,6 +1792,18 @@ export async function createApp(options?: {
       sanitizedPatch.autonomousPipeline24h = body.autonomousPipeline24h;
     }
 
+    if (typeof body.alwaysUseAiNarration === 'boolean') {
+      sanitizedPatch.alwaysUseAiNarration = body.alwaysUseAiNarration;
+    }
+
+    if (body.defaultSoundtrackMood !== undefined) {
+      if (!['none', 'phonk_intense', 'electronic_beat'].includes(body.defaultSoundtrackMood)) {
+        res.status(400).json({ error: 'defaultSoundtrackMood inválido.' });
+        return;
+      }
+      sanitizedPatch.defaultSoundtrackMood = body.defaultSoundtrackMood;
+    }
+
     if (body.firebaseConfig && typeof body.firebaseConfig === 'object') {
       const currentFb = storage.getState().settings.firebaseConfig;
       sanitizedPatch.firebaseConfig = {
@@ -1674,7 +1823,46 @@ export async function createApp(options?: {
       };
     }
 
+    if (typeof body.virtualMemoryAuthorized === 'boolean') {
+      sanitizedPatch.virtualMemoryAuthorized = body.virtualMemoryAuthorized;
+    }
+
+    if (body.studioTimezone !== undefined) {
+      const tz = typeof body.studioTimezone === 'string' ? body.studioTimezone.trim() : '';
+      let validTz = false;
+      if (tz && tz.length <= 80) {
+        try {
+          new Intl.DateTimeFormat('pt-BR', { timeZone: tz }).format(new Date());
+          validTz = true;
+        } catch {
+          validTz = false;
+        }
+      }
+      if (!validTz) {
+        res.status(400).json({ error: 'Fuso horário inválido (ex: America/Sao_Paulo).' });
+        return;
+      }
+      sanitizedPatch.studioTimezone = tz;
+    }
+
+    const prevMemoryAuth = storage.getState().settings.virtualMemoryAuthorized !== false;
     const updated = storage.updateSettings(sanitizedPatch);
+    if (
+      typeof body.virtualMemoryAuthorized === 'boolean' &&
+      body.virtualMemoryAuthorized !== prevMemoryAuth
+    ) {
+      storage.addAgentLog({
+        fromAgent: 'OPERADOR_HUMANO',
+        toAgent: 'HERMES',
+        taskId: `vmem-${Date.now()}`,
+        action: 'ATUALIZAR_MEMORIA_VIRTUAL',
+        payloadSummary: body.virtualMemoryAuthorized
+          ? 'Memória virtual e acesso aos eventos diários AUTORIZADOS para Hermes.'
+          : 'Memória virtual e histórico diário BLOQUEADOS para Hermes.',
+        status: body.virtualMemoryAuthorized ? 'ok' : 'warning',
+        latencyMs: 0,
+      });
+    }
     if (typeof body.autonomousPipeline24h === 'boolean') {
       const sid = getAdminSessionId(req);
       if (body.autonomousPipeline24h) {
@@ -1748,7 +1936,11 @@ export async function createApp(options?: {
         res.status(400).json({ error: 'Informe videoId para enfileirar produção.' });
         return;
       }
-      const enableNarration = Boolean(req.body?.enableNarration);
+      const defaultNarration = storage.getState().settings.alwaysUseAiNarration ?? true;
+      const enableNarration =
+        typeof req.body?.enableNarration === 'boolean'
+          ? req.body.enableNarration
+          : defaultNarration;
       const force = Boolean(req.body?.force);
       const result = factoryAutomation.enqueueVideo(videoId, {
         enableNarration,
@@ -1818,8 +2010,9 @@ export async function createApp(options?: {
     }
 
     if (decision === 'approve') {
+      let authBundle;
       try {
-        assertVideoAuthorizedForProduction({
+        authBundle = assertVideoAuthorizedForProduction({
           videoId: item.videoId,
           operation: 'POST /api/publication-queue/:id/decision',
           sessionId: getAdminSessionId(req),
@@ -1832,6 +2025,34 @@ export async function createApp(options?: {
       if (!cut.outputUrl || cut.outputSizeBytes <= 4096) {
         res.status(400).json({
           error: 'O Short não possui MP4 válido renderizado para aprovação.',
+        });
+        return;
+      }
+
+      const dedup =
+        cut.deduplicationReport ??
+        evaluateAntiDuplication(cut, storage.getState().cuts, storage.getState().settings);
+      const monetization = evaluateMonetizationCompliance({
+        cut: { ...cut, deduplicationReport: dedup },
+        source: authBundle.source,
+        evidence: authBundle.evidence,
+      });
+      if (!monetization.eligible) {
+        storage.updateCut(cut.id, {
+          deduplicationReport: dedup,
+          monetizationReport: monetization,
+          status: monetization.status === 'blocked' ? 'rejected' : cut.status,
+          reviewNotes: monetization.reason,
+        });
+        storage.updatePublicationItem(item.id, {
+          status: monetization.status === 'blocked' ? 'rejected' : 'awaiting_approval',
+          monetizationStatus: monetization.status,
+          monetizationSummary: monetization.reason,
+          notes: `Bloqueado pelas normas de monetização: ${monetization.reason}`,
+        });
+        res.status(409).json({
+          error: `Publicação bloqueada pelas normas de monetização e uso aceitável: ${monetization.reason}`,
+          db: storage.getState(),
         });
         return;
       }
@@ -1853,6 +2074,8 @@ export async function createApp(options?: {
 
       storage.updateCut(cut.id, {
         status: 'approved',
+        deduplicationReport: dedup,
+        monetizationReport: monetization,
         approvedAt: cut.approvedAt ?? new Date().toISOString(),
         reviewNotes: 'Autorizado pelo proprietário na Fila de Publicação YouTube Shorts.',
       });
@@ -1866,6 +2089,8 @@ export async function createApp(options?: {
         youtubeOAuthConfigured: readiness.configured,
         authorizedByOwnerAt: new Date().toISOString(),
         authorizedBySessionId: getAdminSessionId(req) ?? 'admin-session',
+        monetizationStatus: monetization.status,
+        monetizationSummary: monetization.reason,
         notes: readiness.configured
           ? 'Autorizado pelo proprietário. Pronto para publicação controlada via OAuth youtube.upload.'
           : 'Autorizado pelo proprietário e organizado na Fila de Publicação. Aguarda credencial OAuth youtube.upload para envio direto ou download MP4 manual.',
@@ -2010,10 +2235,12 @@ export async function startServer() {
     console.log(`FÁBRICA DE CORTES GTA 6 DARK server listening on http://0.0.0.0:${PORT}`);
     console.log(`[BOOT] Readiness: ${JSON.stringify(readinessFlags)}`);
   });
+  const liveWss = attachLiveVoiceWebSocket(httpServer);
   httpServer.requestTimeout = 10 * 60 * 1000;
   httpServer.headersTimeout = 10 * 60 * 1000;
   const handleShutdown = () => {
     factoryAutomation.shutdown();
+    liveWss.close();
   };
   process.once('SIGTERM', handleShutdown);
   process.once('SIGINT', handleShutdown);

@@ -225,6 +225,14 @@ export async function createCut(payload: {
   transcript?: string;
   visualSummary?: string;
   captions?: CaptionSegment[];
+  dynamicEditing?: boolean;
+  fastTransitions?: boolean;
+  coloredSubtitles?: boolean;
+  soundtrackMood?: CutRecord['soundtrackMood'];
+  narrationEnabled?: boolean;
+  narrationText?: string;
+  tensionScore?: number;
+  reactionText?: string;
 }): Promise<{ cut: CutRecord; db: FactoryDatabaseState }> {
   const res = await apiFetch('/api/cuts', {
     method: 'POST',
@@ -271,6 +279,15 @@ export async function deleteCut(cutId: string): Promise<{ ok: boolean }> {
   return handleJson(res);
 }
 
+function audioFilenameForBlob(blob: Blob, prefix: string): string {
+  const t = (blob.type || '').toLowerCase();
+  if (t.includes('mp4') || t.includes('m4a')) return `${prefix}.m4a`;
+  if (t.includes('ogg')) return `${prefix}.ogg`;
+  if (t.includes('wav')) return `${prefix}.wav`;
+  if (t.includes('mpeg') || t.includes('mp3')) return `${prefix}.mp3`;
+  return `${prefix}.webm`;
+}
+
 export async function sendHermesChat(payload: {
   text: string;
   image?: File | null;
@@ -282,7 +299,7 @@ export async function sendHermesChat(payload: {
     form.append('image', payload.image);
   }
   if (payload.audio) {
-    form.append('audio', payload.audio, 'voice-command.webm');
+    form.append('audio', payload.audio, audioFilenameForBlob(payload.audio, 'voice-command'));
   }
   const res = await apiFetch('/api/hermes/chat', {
     method: 'POST',
@@ -293,7 +310,7 @@ export async function sendHermesChat(payload: {
 
 export async function transcribeVoiceAudio(audio: Blob): Promise<{ transcript: string }> {
   const form = new FormData();
-  form.append('audio', audio, 'mic-recording.webm');
+  form.append('audio', audio, audioFilenameForBlob(audio, 'mic-recording'));
   const res = await apiFetch('/api/hermes/voice-transcribe', {
     method: 'POST',
     body: form,
@@ -358,9 +375,14 @@ export async function createAgent(payload: {
 }
 
 export async function proposeAgentUpgrade(
-  agentId: string
+  agentId: string,
+  focus?: string
 ): Promise<{ agent: AgentProfile; db: FactoryDatabaseState }> {
-  const res = await apiFetch(`/api/agents/${agentId}/propose-upgrade`, { method: 'POST' });
+  const res = await apiFetch(`/api/agents/${agentId}/propose-upgrade`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(focus ? { focus } : {}),
+  });
   return handleJson(res);
 }
 

@@ -108,6 +108,12 @@ export interface DetectedEvent {
   whyInteresting: string;
   suggestedHook: string;
   recommendedForCut: boolean;
+  tensionScore?: number; // 0..100
+  relevanceScore?: number; // 0..100
+  reactionCue?: string;
+  fairUseEligible?: boolean;
+  fairUseReason?: string;
+  narrationCue?: string;
 }
 
 export interface TranscriptSegment {
@@ -146,6 +152,26 @@ export interface DeduplicationReport {
   reason: string;
 }
 
+export interface MonetizationComplianceReport {
+  checkedAt: string;
+  eligible: boolean;
+  status: 'eligible' | 'review_required' | 'blocked';
+  checks: {
+    rightsVerified: boolean;
+    commercialLicense: boolean;
+    noRestrictedMusic: boolean;
+    transformativeAdded: boolean;
+    antiDuplicationPassed: boolean;
+    durationWithinShortsBounds: boolean;
+    brandSafe: boolean;
+    fairUseCommentaryEligible?: boolean;
+    noIntegralReuploadPassed?: boolean;
+  };
+  transformativeSignals: string[];
+  reason: string;
+  recommendations: string[];
+}
+
 export interface CutRecord {
   id: string;
   videoId: string;
@@ -158,6 +184,13 @@ export interface CutRecord {
   endSec: number;
   durationSec: number;
   cropPan: number; // -1.0 (left) to 1.0 (right), 0 = center
+  dynamicEditing?: boolean;
+  fastTransitions?: boolean;
+  coloredSubtitles?: boolean;
+  soundtrackMood?: 'none' | 'phonk_intense' | 'electronic_beat';
+  reactionText?: string;
+  tensionScore?: number;
+  relevanceScore?: number;
   transcript: string;
   visualSummary: string;
   captions: CaptionSegment[];
@@ -174,6 +207,7 @@ export interface CutRecord {
   frameSignature: number[];
   status: 'draft' | 'rendering' | 'review' | 'approved' | 'rejected';
   deduplicationReport: DeduplicationReport | null;
+  monetizationReport?: MonetizationComplianceReport | null;
   reviewNotes: string;
   createdAt: string;
   renderedAt: string | null;
@@ -289,6 +323,14 @@ export interface RadarResult {
   auditEvidence?: AuditEvidence[];
   commercialViabilityScore?: number;
   longGameplaySuitable?: boolean;
+  isLongBroadcast?: boolean;
+  monitoredFranchise?:
+    | 'GTA 6'
+    | "Marvel's Wolverine"
+    | 'Death Stranding 2'
+    | 'Phantom Blade Zero'
+    | 'Street Fighter (Live-Action)';
+  trendMomentumScore?: number;
 }
 
 export interface AutonomousCycleReport {
@@ -296,6 +338,7 @@ export interface AutonomousCycleReport {
   timestamp: string;
   sourcesSearched: number;
   newSourcesFound: number;
+  longStreamsDetected?: number;
   sourcesAudited: number;
   sourcesVerified?: number;
   sourcesAcquired?: number;
@@ -345,7 +388,11 @@ export interface HermesMessage {
   text: string;
   inputModality: 'text' | 'voice' | 'image' | 'multimodal';
   imageUrl?: string;
+  audioUrl?: string;
   audioTranscript?: string;
+  responseModality?: 'text' | 'voice';
+  responseAudioUrl?: string;
+  responseVoiceFallback?: boolean;
   visualAnalysis?: string;
   radarResults?: RadarResult[];
   deliveredCutIds?: string[];
@@ -409,6 +456,8 @@ export interface PublicationQueueItem {
   youtubeOAuthConfigured: boolean;
   authorizedByOwnerAt?: string | null;
   authorizedBySessionId?: string | null;
+  monetizationStatus?: 'eligible' | 'review_required' | 'blocked';
+  monetizationSummary?: string;
   notes?: string;
   createdAt: string;
   updatedAt: string;
@@ -447,6 +496,10 @@ export interface StudioSettings {
   autonomousPipeline24h: boolean;
   targetShortDurationSec?: number;
   productionStrategy?: ProductionStrategy;
+  alwaysUseAiNarration?: boolean;
+  defaultSoundtrackMood?: 'none' | 'phonk_intense' | 'electronic_beat';
+  virtualMemoryAuthorized?: boolean;
+  studioTimezone?: string;
   maxStorageBytes?: number;
   firebaseConfig: {
     enabled: boolean;
@@ -486,6 +539,14 @@ export interface SystemDiagnostics {
   };
   availableModels?: string[];
   ttsAvailable?: boolean;
+  configuredFallbackProviders?: Array<'groq' | 'nvidia' | 'openrouter'>;
+  lastAiRoute?: {
+    provider: string;
+    model: string;
+    task: string;
+    at: string;
+    fallbackUsed: boolean;
+  } | null;
   storageDriver: 'local-json-firebase-ready';
   diskUsageBytes: number;
   storagePaths?: {

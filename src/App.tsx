@@ -28,7 +28,9 @@ import {
   logoutAdmin,
   proposeAgentUpgrade,
   registerUnauthorizedHandler,
+  runAutonomousRadarCycle,
   runVideoPipeline,
+  searchRadar,
   setupAdminPasscode,
 } from './api';
 import { AgentsCenter } from './components/AgentsCenter';
@@ -249,7 +251,33 @@ export default function App() {
       }
       return;
     }
-    if (action.actionType === 'search_radar' || action.actionType === 'run_autonomous_cycle' || action.actionType === 'audit_source' || action.actionType === 'contact_source') {
+    if (action.actionType === 'search_radar') {
+      setGlobalError(null);
+      setGlobalNotice('RADAR pesquisando fontes monitoradas (GTA 6, Wolverine, Death Stranding 2, Phantom Blade Zero, Street Fighter)...');
+      try {
+        const res = await searchRadar(action.prompt);
+        setDb(res.db);
+        setGlobalNotice(`RADAR concluiu a busca: ${res.results.length} fonte(s) encontrada(s).`);
+      } catch (err) {
+        setGlobalError(err instanceof Error ? err.message : 'Erro ao executar Radar.');
+        setGlobalNotice(null);
+      }
+      return;
+    }
+    if (action.actionType === 'run_autonomous_cycle') {
+      setGlobalError(null);
+      setGlobalNotice('Executando ciclo autônomo do RADAR e verificação de direitos...');
+      try {
+        const res = await runAutonomousRadarCycle({ query: action.prompt });
+        setDb(res.db);
+        setGlobalNotice(res.report.summaryText);
+      } catch (err) {
+        setGlobalError(err instanceof Error ? err.message : 'Erro no ciclo autônomo do Radar.');
+        setGlobalNotice(null);
+      }
+      return;
+    }
+    if (action.actionType === 'audit_source' || action.actionType === 'contact_source') {
       setView('upload');
       return;
     }

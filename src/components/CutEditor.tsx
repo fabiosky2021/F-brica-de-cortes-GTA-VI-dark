@@ -39,8 +39,15 @@ export function CutEditor({
   const [startSec, setStartSec] = useState(0);
   const [endSec, setEndSec] = useState(10);
   const [cropPan, setCropPan] = useState(0);
+  const [dynamicEditing, setDynamicEditing] = useState(true);
+  const [fastTransitions, setFastTransitions] = useState(true);
+  const [coloredSubtitles, setColoredSubtitles] = useState(true);
+  const [soundtrackMood, setSoundtrackMood] = useState<'none' | 'phonk_intense' | 'electronic_beat'>(
+    'phonk_intense'
+  );
+  const [reactionText, setReactionText] = useState('');
   const [captions, setCaptions] = useState<CaptionSegment[]>([]);
-  const [narrationEnabled, setNarrationEnabled] = useState(false);
+  const [narrationEnabled, setNarrationEnabled] = useState(true);
   const [narrationText, setNarrationText] = useState('');
   const [narrationVoice, setNarrationVoice] = useState('Kore');
   const [busyState, setBusyState] = useState<string | null>(null);
@@ -53,6 +60,13 @@ export function CutEditor({
     setStartSec(activeCut.startSec);
     setEndSec(activeCut.endSec);
     setCropPan(activeCut.cropPan);
+    setDynamicEditing(activeCut.dynamicEditing !== false);
+    setFastTransitions(activeCut.fastTransitions !== false);
+    setColoredSubtitles(activeCut.coloredSubtitles !== false);
+    setSoundtrackMood(
+      activeCut.soundtrackMood ?? db.settings.defaultSoundtrackMood ?? 'phonk_intense'
+    );
+    setReactionText(activeCut.reactionText ?? '');
     setCaptions(activeCut.captions ?? []);
     setNarrationEnabled(activeCut.narrationEnabled);
     setNarrationText(activeCut.narrationText);
@@ -73,6 +87,11 @@ export function CutEditor({
         category: 'acao',
         startSec: 0,
         endSec: Math.max(1, end),
+        dynamicEditing: true,
+        fastTransitions: true,
+        coloredSubtitles: true,
+        soundtrackMood: db.settings.defaultSoundtrackMood ?? 'phonk_intense',
+        narrationEnabled: db.settings.alwaysUseAiNarration ?? true,
       });
       onDatabaseUpdate(res.db);
       onSelectCut(res.cut.id);
@@ -94,6 +113,11 @@ export function CutEditor({
         startSec,
         endSec,
         cropPan,
+        dynamicEditing,
+        fastTransitions,
+        coloredSubtitles,
+        soundtrackMood,
+        reactionText,
         captions,
         narrationEnabled,
         narrationText,
@@ -319,6 +343,75 @@ export function CutEditor({
                     </div>
                   </div>
                 </div>
+
+                <div className="space-y-3 pt-2 border-t border-white/[0.06]">
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <label className="space-y-1 block">
+                      <span className="text-xs text-slate-400">
+                        Reação / Gancho no topo (overlay seguro 9:16)
+                      </span>
+                      <input
+                        type="text"
+                        maxLength={100}
+                        value={reactionText}
+                        onChange={(e) => setReactionText(e.target.value)}
+                        placeholder="Ex.: Olha a altura desse salto em Vice City!"
+                        className="w-full h-9 px-3 rounded-lg bg-[#090B0F] border border-white/15 text-xs text-white placeholder:text-slate-600"
+                      />
+                    </label>
+
+                    <label className="space-y-1 block">
+                      <span className="text-xs text-slate-400">
+                        Trilha sonora rítmica de fundo
+                      </span>
+                      <select
+                        value={soundtrackMood}
+                        onChange={(e) =>
+                          setSoundtrackMood(
+                            e.target.value as 'none' | 'phonk_intense' | 'electronic_beat'
+                          )
+                        }
+                        className="w-full h-9 px-3 rounded-lg bg-[#090B0F] border border-white/15 text-xs text-white"
+                      >
+                        <option value="phonk_intense">Phonk intenso (136 BPM · alta adrenalina)</option>
+                        <option value="electronic_beat">Batida eletrônica (128 BPM · ritmo constante)</option>
+                        <option value="none">Sem trilha de fundo (somente áudio/narração)</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="grid sm:grid-cols-3 gap-2.5 pt-1">
+                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={dynamicEditing}
+                        onChange={(e) => setDynamicEditing(e.target.checked)}
+                        className="w-4 h-4 accent-cyan-500"
+                      />
+                      <span>Zoom dinâmico em tensão</span>
+                    </label>
+
+                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={fastTransitions}
+                        onChange={(e) => setFastTransitions(e.target.checked)}
+                        className="w-4 h-4 accent-cyan-500"
+                      />
+                      <span>Cortes e transições rápidas</span>
+                    </label>
+
+                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={coloredSubtitles}
+                        onChange={(e) => setColoredSubtitles(e.target.checked)}
+                        className="w-4 h-4 accent-cyan-500"
+                      />
+                      <span>Legendas coloridas destacadas</span>
+                    </label>
+                  </div>
+                </div>
               </div>
             </div>
           )}
@@ -411,7 +504,7 @@ export function CutEditor({
                   onChange={(e) => setNarrationEnabled(e.target.checked)}
                   className="w-4 h-4 accent-cyan-500"
                 />
-                <span>Ativar narração opcional em PT-BR (Agente Narrador)</span>
+                <span>Ativar narração por voz de IA em PT-BR (Agente Narrador · padrão anti-copyright)</span>
               </label>
 
               <select
@@ -536,6 +629,75 @@ export function CutEditor({
                 </span>
                 <span>
                   Cena: {(activeCut.deduplicationReport.maxSceneSimilarity * 100).toFixed(0)}%
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Monetization & Acceptable-Use Compliance Report */}
+          {activeCut.monetizationReport && (
+            <div
+              className={`p-3.5 rounded-lg border space-y-2 text-xs ${
+                activeCut.monetizationReport.eligible
+                  ? 'border-emerald-500/30 bg-emerald-950/15'
+                  : activeCut.monetizationReport.status === 'review_required'
+                    ? 'border-amber-500/30 bg-amber-950/20'
+                    : 'border-rose-500/30 bg-rose-950/25'
+              }`}
+            >
+              <div className="flex items-center gap-2 font-semibold">
+                {activeCut.monetizationReport.eligible ? (
+                  <>
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    <span className="text-emerald-300">
+                      Monetização e Uso Aceitável: Elegível
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldAlert className="w-4 h-4 text-amber-400" />
+                    <span className="text-amber-300">
+                      Monetização:{' '}
+                      {activeCut.monetizationReport.status === 'blocked'
+                        ? 'Bloqueado'
+                        : 'Ajuste necessário'}
+                    </span>
+                  </>
+                )}
+              </div>
+              <p className="text-slate-300 leading-relaxed">
+                {activeCut.monetizationReport.reason}
+              </p>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-1 text-[11px] font-mono text-slate-400">
+                <span>
+                  Direitos: {activeCut.monetizationReport.checks.rightsVerified ? 'OK' : 'Pendente'}
+                </span>
+                <span>
+                  Licença comercial:{' '}
+                  {activeCut.monetizationReport.checks.commercialLicense ? 'OK' : 'Restrita'}
+                </span>
+                <span>
+                  Transformativo:{' '}
+                  {activeCut.monetizationReport.checks.transformativeAdded ? 'OK' : 'Insuficiente'}
+                </span>
+                <span>
+                  Uso aceitável (comentário):{' '}
+                  {activeCut.monetizationReport.checks.fairUseCommentaryEligible !== false
+                    ? 'OK'
+                    : 'Pendente'}
+                </span>
+                <span>
+                  Sem republicação integral:{' '}
+                  {activeCut.monetizationReport.checks.noIntegralReuploadPassed !== false
+                    ? 'OK'
+                    : 'Bloqueado'}
+                </span>
+                <span>
+                  Brand safety:{' '}
+                  {activeCut.monetizationReport.checks.brandSafe &&
+                  activeCut.monetizationReport.checks.noRestrictedMusic
+                    ? 'OK'
+                    : 'Retido'}
                 </span>
               </div>
             </div>

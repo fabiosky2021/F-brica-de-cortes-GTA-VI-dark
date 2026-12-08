@@ -407,6 +407,27 @@ export function CutsGallery({
                       </span>
                     </p>
                   )}
+
+                  {cut.monetizationReport && (
+                    <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
+                      <ShieldCheck
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          cut.monetizationReport.eligible
+                            ? 'text-emerald-400'
+                            : cut.monetizationReport.status === 'review_required'
+                              ? 'text-amber-400'
+                              : 'text-rose-400'
+                        }`}
+                      />
+                      <span className="truncate">
+                        {cut.monetizationReport.eligible
+                          ? 'Monetização & uso aceitável OK'
+                          : cut.monetizationReport.status === 'review_required'
+                            ? 'Monetização requer ajuste'
+                            : 'Bloqueado para monetização'}
+                      </span>
+                    </p>
+                  )}
                 </div>
 
                 {/* Review Quick Controls */}

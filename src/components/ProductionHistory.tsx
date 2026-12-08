@@ -299,6 +299,24 @@ export function ProductionHistory({
                         ) : (
                           'Pendente'
                         )}
+                        {c.monetizationReport && (
+                          <span
+                            className={`block text-[10px] mt-0.5 ${
+                              c.monetizationReport.eligible
+                                ? 'text-emerald-400'
+                                : c.monetizationReport.status === 'blocked'
+                                  ? 'text-rose-400'
+                                  : 'text-amber-400'
+                            }`}
+                          >
+                            Monetização:{' '}
+                            {c.monetizationReport.eligible
+                              ? 'Elegível'
+                              : c.monetizationReport.status === 'blocked'
+                                ? 'Bloqueado'
+                                : 'Ajustar'}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3.5 px-4">
                         <span
@@ -538,6 +556,19 @@ export function ProductionHistory({
                       {item.filePath} · {item.width}x{item.height} · {item.durationSec.toFixed(1)}s ·
                       Tags: {item.tags.join(', ')}
                     </p>
+                    {item.monetizationSummary && (
+                      <p
+                        className={`text-[11px] ${
+                          item.monetizationStatus === 'eligible'
+                            ? 'text-emerald-400'
+                            : item.monetizationStatus === 'blocked'
+                              ? 'text-rose-400'
+                              : 'text-amber-300'
+                        }`}
+                      >
+                        {item.monetizationSummary}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">

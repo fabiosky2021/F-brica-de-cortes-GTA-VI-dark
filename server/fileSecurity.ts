@@ -38,7 +38,7 @@ const ALLOWED_AUDIO_EXT_MIME: Record<string, string[]> = {
   '.ogg': ['audio/ogg', 'application/ogg'],
   '.mp3': ['audio/mpeg', 'audio/mp3'],
   '.wav': ['audio/wav', 'audio/x-wav', 'audio/wave'],
-  '.m4a': ['audio/mp4', 'audio/x-m4a'],
+  '.m4a': ['audio/mp4', 'audio/x-m4a', 'video/mp4'],
 };
 
 const PNG_IEND_TRAILER = Buffer.from([
@@ -346,5 +346,8 @@ export const SAFE_MEDIA_MIME_BY_EXT: Record<string, string> = {
   '.png': 'image/png',
   '.webp': 'image/webp',
   '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
   '.srt': 'text/plain; charset=utf-8',
 };
